@@ -1,3 +1,4 @@
+#include "PanelInternal.h"
 #include "WeRemoteDialog.h"
 #include "WeRemoteIds.h"
 #include "weremote/Enrollment.h"
@@ -5,6 +6,7 @@
 
 namespace tv::weremote {
 namespace {
+constexpr UINT trayMessage = WM_APP + 74, reopen = WM_APP + 75;
 constexpr UINT completed = WM_APP + 73;
 constexpr UINT_PTR heartbeat = 1;
 
@@ -25,6 +27,85 @@ struct Dialog {
     std::thread worker;
     Action action{};
     Result result;
+    NOTIFYICONDATAW icon{};
+    bool inTray{}, dismissAfter{};
+    HFONT heading{};
+    UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
+
+    void restore() {
+        ShowWindow(window, SW_RESTORE);
+        SetForegroundWindow(window);
+    }
+
+    void tray(bool add) {
+        if (inTray == add) return;
+        inTray = Shell_NotifyIconW(add ? NIM_ADD : NIM_DELETE, &icon) && add;
+    }
+
+    void dismiss() {
+        if (!online && !(worker.joinable() && action == Action::Available)) {
+            close();
+            return;
+        }
+        // Never silently accept a request or leave an approval hidden.
+        if (!request.empty()) {
+            if (worker.joinable()) { dismissAfter = true; return; }
+            start(Action::Decline);
+        }
+        tray(true);
+        ShowWindow(window, inTray ? SW_HIDE : SW_SHOWMINNOACTIVE);
+    }
+
+    void menu() {
+        HMENU popup = CreatePopupMenu();
+        if (!popup) return;
+        AppendMenuW(popup, MF_STRING, 1, L"Ouvrir WeRemote");
+        AppendMenuW(popup, MF_STRING, 2, L"Arrêter et quitter WeRemote");
+        POINT pt{};
+        GetCursorPos(&pt);
+        SetForegroundWindow(window);
+        auto cmd = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, window, nullptr);
+        DestroyMenu(popup);
+        if (cmd == 1) restore();
+        if (cmd == 2) close();
+    }
+
+    void colors() {
+        panel_ui::initThemeColors();
+        BOOL dark = panel_ui::theme.darkMode;
+        DwmSetWindowAttribute(window, 20, &dark, sizeof dark);
+        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+
+    void button(const DRAWITEMSTRUCT& b) {
+        const auto& t = panel_ui::theme;
+        bool primary = b.CtlID == WR_ALLOW || b.CtlID == WR_ENROLL ||
+                       (b.CtlID == WR_ONLINE && !online);
+        bool disabled = (b.itemState & ODS_DISABLED) != 0;
+        bool down = (b.itemState & ODS_SELECTED) != 0;
+        auto dc = b.hDC;
+        RECT r = b.rcItem;
+        int saved = SaveDC(dc);
+        FillRect(dc, &r, t.surfaceBrush);
+        SelectObject(dc, GetStockObject(DC_BRUSH));
+        SelectObject(dc, GetStockObject(DC_PEN));
+        auto fill = disabled ? t.segTrack : primary ? (down ? t.accentHover : t.accent) : (down ? t.tint : t.card);
+        SetDCBrushColor(dc, fill);
+        SetDCPenColor(dc, primary && !disabled ? fill : t.line);
+        int radius = (r.bottom - r.top) / 2;
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, disabled ? t.muted : primary ? t.accentText : t.ink);
+        wchar_t label[96]{};
+        GetWindowTextW(b.hwndItem, label, ARRAYSIZE(label));
+        DrawTextW(dc, label, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (b.itemState & ODS_FOCUS) {
+            InflateRect(&r, -4, -4);
+            DrawFocusRect(dc, &r);
+        }
+        RestoreDC(dc, saved);
+    }
+
 
     void text(int id, const wchar_t* value) { SetDlgItemTextW(window, id, value); }
     void visible(int id, bool show) { ShowWindow(GetDlgItem(window, id), show ? SW_SHOW : SW_HIDE); }
@@ -47,6 +128,10 @@ struct Dialog {
         enable(WR_CODE, idle);
         enable(WR_ENROLL, idle);
         enable(WR_ONLINE, idle);
+        visible(WR_QUIT, online);
+        text(IDCANCEL, online ? L"Masquer" : L"Fermer");
+        text(WR_HINT, online ? L"Masquer garde le poste disponible. Une demande affichée sera refusée ou son accord retiré." : L"");
+        InvalidateRect(GetDlgItem(window, WR_ONLINE), nullptr, TRUE);
         text(WR_ONLINE, online ? L"Arrêter la disponibilité" : L"Me rendre disponible");
         for (auto id : {WR_PIN_LABEL, WR_PIN, WR_ALLOW}) visible(id, pending);
         visible(WR_DECLINE, pending || accepted);
@@ -120,7 +205,7 @@ struct Dialog {
             text(WR_STATUS, L"En ligne · disponible pour les demandes de test.");
             if (request != result.request) {
                 resetRequest();
-                if (!result.request.empty()) FlashWindow(window, TRUE);
+                if (!result.request.empty() && !closing) { restore(); FlashWindow(window, TRUE); }
             }
             request = result.request;
             accepted = !request.empty() && result.state == L"approved";
@@ -137,6 +222,9 @@ struct Dialog {
             text(WR_STATUS, status == 409 ? L"Demande terminée ou code incorrect." : L"Échange impossible. Vérifiez la connexion HTTPS.");
         }
         if (closing) { close(); return; }
+        if (dismissAfter) { dismissAfter = false; if (online) { render(); SetTimer(window, heartbeat, 5000, nullptr); dismiss(); return; } }
+        tray(online);
+        if (!online || (status != 204 && !IsWindowVisible(window))) restore();
         render();
         if (registered && action == Action::Enroll) SetFocus(GetDlgItem(window, WR_ONLINE));
         if (online) SetTimer(window, heartbeat, 5000, nullptr);
@@ -149,6 +237,21 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         p = reinterpret_cast<Dialog*>(l);
         SetWindowLongPtrW(window, DWLP_USER, l);
         p->window = window;
+        p->icon.cbSize = sizeof(p->icon);
+        p->icon.hWnd = window;
+        p->icon.uID = 1;
+        p->icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        p->icon.uCallbackMessage = trayMessage;
+        p->icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101));
+        wcscpy_s(p->icon.szTip, L"WeRemote · Disponibilité activée");
+        SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(p->icon.hIcon));
+        p->colors();
+        LOGFONTW font{};
+        GetObjectW(reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)), sizeof font, &font);
+        font.lfWeight = FW_SEMIBOLD;
+        p->heading = CreateFontIndirectW(&font);
+        for (int id : {WR_TITLE, WR_SECTION})
+            SendDlgItemMessageW(window, id, WM_SETFONT, reinterpret_cast<WPARAM>(p->heading), TRUE);
         auto server = controller();
         p->registered = !server.empty();
         p->text(WR_SERVER, p->registered ? server.c_str() : L"annuaire.weaccess.pro");
@@ -161,14 +264,46 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         return FALSE;
     }
     if (!p) return FALSE;
+    if (p->taskbar && msg == p->taskbar && p->inTray) {
+        p->inTray = false;
+        p->tray(true);
+        if (!p->inTray) p->restore();
+        return TRUE;
+    }
     switch (msg) {
+    case WM_DESTROY:
+        p->tray(false);
+        if (p->heading) DeleteObject(p->heading);
+        return TRUE;
+    case WM_SETTINGCHANGE: case WM_THEMECHANGED: p->colors(); return TRUE;
+    case WM_CTLCOLORDLG: return reinterpret_cast<INT_PTR>(panel_ui::theme.surfaceBrush);
+    case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC: {
+        const auto& t = panel_ui::theme;
+        auto dc = reinterpret_cast<HDC>(w);
+        int id = GetDlgCtrlID(reinterpret_cast<HWND>(l));
+        bool edit = msg == WM_CTLCOLOREDIT;
+        SetTextColor(dc, id == WR_HINT ? t.muted : id == WR_STATUS && p->online ? t.goodText : t.ink);
+        SetBkColor(dc, edit ? t.card : t.bg);
+        SetDCBrushColor(dc, t.card);
+        if (edit) return reinterpret_cast<INT_PTR>(GetStockObject(DC_BRUSH));
+        return reinterpret_cast<INT_PTR>(t.surfaceBrush);
+    }
+    case WM_DRAWITEM:
+        p->button(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
+        return TRUE;
+    case trayMessage:
+        if (l == WM_LBUTTONUP) p->restore();
+        if (l == WM_RBUTTONUP) p->menu();
+        return TRUE;
+    case reopen: p->restore(); return TRUE;
     case WM_TIMER:
         if (w == heartbeat && p->online && !p->closing) p->start(Action::Available);
         return TRUE;
-    case WM_CLOSE: p->close(); return TRUE;
+    case WM_CLOSE: p->dismiss(); return TRUE;
     case completed: p->finish(); return TRUE;
     case WM_COMMAND:
-        if (LOWORD(w) == IDCANCEL) { p->close(); return TRUE; }
+        if (LOWORD(w) == WR_QUIT) { p->close(); return TRUE; }
+        if (LOWORD(w) == IDCANCEL) { p->dismiss(); return TRUE; }
         if (LOWORD(w) == WR_PIN && HIWORD(w) == EN_CHANGE) {
             p->enable(WR_ALLOW, !p->worker.joinable() && GetWindowTextLengthW(GetDlgItem(window, WR_PIN)) == 6);
             return TRUE;
@@ -186,10 +321,19 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
 } // namespace
 
 int showDialog(HWND owner) {
+    HANDLE single = CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.WeRemote.Dialog");
+    if (!single) return 1;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        auto existing = FindWindowW(L"#32770", L"WeRemote — TailRemote");
+        if (existing) PostMessageW(existing, reopen, 0, 0);
+        CloseHandle(single);
+        return existing ? 0 : 1;
+    }
     Dialog state;
     auto rc = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(WR_DIALOG), owner,
                               dialogProc, reinterpret_cast<LPARAM>(&state));
     if (state.worker.joinable()) state.worker.join();
+    CloseHandle(single);
     return rc == -1 ? 1 : 0;
 }
 } // namespace tv::weremote

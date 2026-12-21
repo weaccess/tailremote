@@ -1,6 +1,5 @@
 #include "BrowserSelect.h"
 #include "PanelState.h"
-#include "WeRemoteDialog.h"
 #include "WinFs.h"
 
 namespace panel_ui {
@@ -496,7 +495,15 @@ void activate(int id) {
         return;
     }
     switch (id) {
-    case WeRemoteButton: tv::weremote::showDialog(window); return;
+    case WeRemoteButton: {
+        // The availability window has its own lifetime, independent of the panel.
+        wchar_t exe[32768]{};
+        DWORD length = GetModuleFileNameW(nullptr, exe, ARRAYSIZE(exe));
+        if (!length || length >= ARRAYSIZE(exe) ||
+            reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", exe, L"--weremote", nullptr, SW_SHOWNORMAL)) <= 32)
+            MessageBoxW(window, L"Impossible d’ouvrir WeRemote.", L"TailRemote", MB_ICONERROR);
+        return;
+    }
     case RemoteUnlock: {
         bool enable = !model.remoteUnlock;
         serviceBusy = true;

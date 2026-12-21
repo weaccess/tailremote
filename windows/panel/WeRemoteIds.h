@@ -11,3 +11,7 @@
 #define WR_CODE_LABEL 6110
 #define WR_PIN_LABEL 6111
 #define WR_ORG 6112
+#define WR_QUIT 6113
+#define WR_HINT 6114
+#define WR_TITLE 6115
+#define WR_SECTION 6116
