@@ -1,4 +1,5 @@
 #include "Cli.h"
+#include "../weremote/Directory.h"
 #include "CliInternal.h"
 #include "DirectNetwork.h"
 #include "HttpClient.h"
@@ -95,6 +96,9 @@ void printHelp() {
         "                                     Create or resize the virtual display\n"
         "  tailremote display remove          Remove the virtual display\n"
         "  tailremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC\n"
+        "  tailremote weremote enroll HOST[:PORT]   Register this Windows profile over HTTPS\n"
+        "  tailremote weremote online               Report presence until Ctrl+C\n"
+        "  tailremote weremote forget               Remove this profile's local key\n"
         "  tailremote --help                  Show this help message\n"
         "\n"
         "Troubleshooting & agent guide: https://tailremote.com/SKILL.md\n",
@@ -433,7 +437,7 @@ std::vector<std::string> commandLineArgs() {
 bool isCliCommand(const std::vector<std::string>& args) {
     if (args.size() < 2) return false;
     const auto& cmd = args[1];
-    return cmd == "start" || cmd == "stop" || cmd == "url" || cmd == "status" ||
+    return cmd == "weremote" || cmd == "start" || cmd == "stop" || cmd == "url" || cmd == "status" ||
            cmd == "update" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
            cmd == "help" || cmd == "--help" || cmd == "-h";
 }
@@ -450,6 +454,7 @@ int runCli(const std::vector<std::string>& args, bool attachConsole) {
         printHelp();
         return 0;
     }
+    if (cmd == "weremote") return weremote::directory(args);
     if (cmd == "start") return cli::runStart();
     if (cmd == "stop") return cli::runStop();
     if (cmd == "url") return runUrl();

@@ -1,0 +1,206 @@
+// WeRemote directory only. No desktop, local HTTP listener or control channel.
+#include "Directory.h"
+#include <windows.h>
+#include <wincrypt.h>
+#include <winhttp.h>
+#include <charconv>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string_view>
+
+namespace tv::weremote {
+namespace {
+constexpr wchar_t profile[] = L"Software\\WeRemote\\TailRemote";
+constexpr wchar_t container[] = L"WeRemote.TailRemote.Directory.v1";
+using Cert = std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)>;
+using Http = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
+
+int error(const char* msg) {
+    std::fprintf(stderr, "WeRemote: %s\n", msg);
+    return 1;
+}
+
+struct Endpoint {
+    std::wstring host;
+    INTERNET_PORT port = 443;
+
+    bool parse(std::string_view address) {
+        auto sep = address.find(':');
+        auto domain = address.substr(0, sep);
+        if (domain.empty() || domain.size() > 253 ||
+            domain.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")
+                != std::string_view::npos) return false;
+        host.assign(domain.begin(), domain.end());
+        if (sep == address.npos) return true;
+        auto end = address.data() + address.size();
+        auto result = std::from_chars(address.data() + sep + 1, end, port);
+        return result.ec == std::errc{} && result.ptr == end && port != 0;
+    }
+};
+
+// The private key stays in the current user's non-exportable Windows key container.
+// Only the public DER and destination are stored under HKCU.
+CRYPT_KEY_PROV_INFO provider() {
+    CRYPT_KEY_PROV_INFO p{};
+    p.pwszContainerName = const_cast<LPWSTR>(container);
+    p.pwszProvName = const_cast<LPWSTR>(MS_ENH_RSA_AES_PROV_W);
+    p.dwProvType = PROV_RSA_AES;
+    p.dwKeySpec = AT_KEYEXCHANGE;
+    return p;
+}
+
+bool forget() {
+    HCRYPTPROV handle{};
+    if (!CryptAcquireContextW(&handle, container, MS_ENH_RSA_AES_PROV_W,
+                              PROV_RSA_AES, CRYPT_DELETEKEYSET) &&
+        GetLastError() != NTE_BAD_KEYSET) return false;
+    auto result = RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"Identity");
+    return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
+}
+
+bool create(Cert& cert) {
+    HCRYPTPROV handle{};
+    if (!CryptAcquireContextW(&handle, container, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES,
+                              CRYPT_NEWKEYSET)) return false;
+    HCRYPTKEY key{};
+    BYTE subject[128]{};
+    CERT_NAME_BLOB name{sizeof(subject), subject};
+    CRYPT_ALGORITHM_IDENTIFIER alg{const_cast<LPSTR>(szOID_RSA_SHA256RSA), {}};
+    auto p = provider();
+    if (CryptGenKey(handle, AT_KEYEXCHANGE, 2048u << 16, &key) &&
+        CertStrToNameW(X509_ASN_ENCODING, L"CN=WeRemote device", CERT_X500_NAME_STR,
+                       nullptr, subject, &name.cbData, nullptr)) {
+        SYSTEMTIME start{};
+        GetSystemTime(&start);
+        FILETIME ft{};
+        SystemTimeToFileTime(&start, &ft);
+        ULARGE_INTEGER ticks{};
+        ticks.LowPart = ft.dwLowDateTime;
+        ticks.HighPart = ft.dwHighDateTime;
+        ticks.QuadPart -= 300ULL * 10000000;
+        ft = {ticks.LowPart, ticks.HighPart};
+        FileTimeToSystemTime(&ft, &start);
+        cert.reset(CertCreateSelfSignCertificate(handle, &name, 0, &p, &alg, &start, nullptr, nullptr));
+    }
+    if (key) CryptDestroyKey(key);
+    CryptReleaseContext(handle, 0);
+    if (!cert) forget();
+    return bool(cert);
+}
+
+bool save(const std::string& address, const Cert& cert) {
+    std::string record = address + "\n";
+    record.append(reinterpret_cast<const char*>(cert->pbCertEncoded), cert->cbCertEncoded);
+    return RegSetKeyValueW(HKEY_CURRENT_USER, profile, L"Identity", REG_BINARY,
+                           record.data(), DWORD(record.size())) == ERROR_SUCCESS;
+}
+
+bool load(Endpoint& dest, Cert& cert) {
+    char buf[8192];
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, profile, L"Identity", RRF_RT_REG_BINARY,
+                     nullptr, buf, &size) != ERROR_SUCCESS) return false;
+    std::string_view record(buf, size);
+    auto sep = record.find('\n');
+    if (sep == record.npos || !dest.parse(record.substr(0, sep))) return false;
+    record.remove_prefix(sep + 1);
+    cert.reset(CertCreateCertificateContext(X509_ASN_ENCODING,
+        reinterpret_cast<const BYTE*>(record.data()), DWORD(record.size())));
+    auto p = provider();
+    return cert && CertSetCertificateContextProperty(cert.get(), CERT_KEY_PROV_INFO_PROP_ID, 0, &p);
+}
+
+DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code) {
+    Http session(WinHttpOpen(L"TailRemote/WeRemote", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                             nullptr, nullptr, 0), WinHttpCloseHandle);
+    if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 5000)) return 0;
+    Http conn(WinHttpConnect(session.get(), dest.host.c_str(), dest.port, 0), WinHttpCloseHandle);
+    if (!conn) return 0;
+    const auto path = code.empty() ? L"/v1/presence" : L"/v1/enroll";
+    Http request(WinHttpOpenRequest(conn.get(), L"POST", path, nullptr, nullptr,
+                                   nullptr, WINHTTP_FLAG_SECURE), WinHttpCloseHandle);
+    DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+    if (!request ||
+        !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)) ||
+        !WinHttpSetOption(request.get(), WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
+                          const_cast<CERT_CONTEXT*>(cert.get()), sizeof(CERT_CONTEXT))) return 0;
+    std::wstring headers;
+    char name[MAX_COMPUTERNAME_LENGTH + 1]{};
+    DWORD len = 0;
+    if (!code.empty()) {
+        len = sizeof(name);
+        if (!GetComputerNameA(name, &len)) return 0;
+        headers = L"Authorization: Bearer ";
+        headers.append(code.begin(), code.end());
+        headers += L"\r\n";
+    }
+    DWORD status = 0, size = sizeof(status);
+    if (!WinHttpSendRequest(request.get(), headers.c_str(), DWORD(headers.size()),
+                            len ? name : nullptr, len, len, 0) ||
+        !WinHttpReceiveResponse(request.get(), nullptr) ||
+        !WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             nullptr, &status, &size, nullptr)) {
+        std::fprintf(stderr, "WinHTTP %lu\n", GetLastError());
+        return 0;
+    }
+    return status;
+}
+
+std::string readCode() {
+    std::fputs("Code WeRemote (usage unique) : ", stderr);
+    auto in = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode{};
+    bool console = GetConsoleMode(in, &mode) != 0;
+    if (console && !SetConsoleMode(in, mode & ~ENABLE_ECHO_INPUT)) return {};
+    char buf[80]{};
+    auto line = std::fgets(buf, sizeof(buf), stdin);
+    if (console) SetConsoleMode(in, mode);
+    std::fputs("\n", stderr);
+    return line ? std::string(buf, std::strcspn(buf, "\r\n")) : std::string{};
+}
+} // namespace
+
+int directory(const std::vector<std::string>& args) {
+    Cert cert(nullptr, CertFreeCertificateContext);
+    Endpoint dest;
+    if (args.size() == 3 && args[2] == "forget") {
+        if (!forget()) return error("Suppression impossible.");
+        std::puts("Identité locale supprimée. Révoquez aussi le poste dans la console.");
+        return 0;
+    }
+    if (args.size() == 4 && args[2] == "enroll") {
+        if (!dest.parse(args[3])) return error("Adresse attendue : serveur[:port].");
+        std::fprintf(stderr, "Enregistrement de ce poste sur https://%s\n", args[3].c_str());
+        auto code = readCode();
+        if (code.size() != 64 || code.find_first_not_of("0123456789abcdef") != code.npos)
+            return error("Code incorrect.");
+        if (!create(cert)) return error("Identité existante ou création impossible.");
+        if (!save(args[3], cert)) {
+            forget();
+            return error("Enregistrement local impossible.");
+        }
+        auto status = send(dest, cert, code);
+        if (status != 201) {
+            forget();
+            std::fprintf(stderr, "Échec de l’enregistrement (HTTP %lu).\n", status);
+            return 1;
+        }
+        std::puts("Poste enregistré. Lancez tailremote.com weremote online pour signaler sa présence.");
+        return 0;
+    }
+    if (args.size() == 3 && args[2] == "online") {
+        if (!load(dest, cert)) return error("Identité absente. Lancez weremote enroll.");
+        std::puts("Présence WeRemote uniquement. Ctrl+C pour arrêter.");
+        for (;;) {
+            auto status = send(dest, cert, {});
+            if (status == 401 || status == 403) return error("Identité refusée, expirée ou révoquée.");
+            if (status != 204) std::fprintf(stderr, "Indisponible (HTTP %lu). Nouvel essai dans 15 s.\n", status);
+            else std::puts("En ligne");
+            std::fflush(stdout);
+            Sleep(15000);
+        }
+    }
+    return error("weremote enroll serveur[:port] | online | forget");
+}
+} // namespace tv::weremote
