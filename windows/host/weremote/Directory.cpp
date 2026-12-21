@@ -3,6 +3,8 @@
 #include "Enrollment.h"
 #include <windows.h>
 #include <wincrypt.h>
+#include <bcrypt.h>
+#include "DirectNetwork.h"
 #include <winhttp.h>
 #include <charconv>
 #include <cstdio>
@@ -220,6 +222,10 @@ void runControl(const std::wstring& id, std::atomic_bool& stop) {
     Http conn(WinHttpConnect(session.get(), dest.host.c_str(), dest.port, 0), WinHttpCloseHandle);
     if (!conn) return;
     auto path = L"/v1/control/" + id;
+    // The process is per-monitor DPI aware. Share only the primary display
+    // dimensions and only on the already approved connection.
+    const std::wstring display = L"X-WeRemote-Display: " + std::to_wstring(GetSystemMetrics(SM_CXSCREEN)) +
+                                 L"x" + std::to_wstring(GetSystemMetrics(SM_CYSCREEN)) + L"\r\n";
     Http req(WinHttpOpenRequest(conn.get(), L"GET", path.c_str(), nullptr, nullptr,
                                nullptr, WINHTTP_FLAG_SECURE), WinHttpCloseHandle);
     DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
@@ -227,7 +233,7 @@ void runControl(const std::wstring& id, std::atomic_bool& stop) {
         !WinHttpSetOption(req.get(), WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
                           const_cast<CERT_CONTEXT*>(cert.get()), sizeof(CERT_CONTEXT)) ||
         !WinHttpSetOption(req.get(), WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0) || stop ||
-        !WinHttpSendRequest(req.get(), nullptr, 0, nullptr, 0, 0, 0) ||
+        !WinHttpSendRequest(req.get(), display.c_str(), static_cast<DWORD>(display.size()), nullptr, 0, 0, 0) ||
         !WinHttpReceiveResponse(req.get(), nullptr) || stop) return;
     HINTERNET ws = WinHttpWebSocketCompleteUpgrade(req.get(), 0);
     if (!ws) return;
@@ -262,14 +268,33 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
     Endpoint dest;
     if (!load(dest, cert)) return {401};
     const wchar_t* path = L"/v1/availability";
-    std::wstring headers = L"X-WeRemote-Capability: control-v1\r\n";
+    std::wstring headers = L"X-WeRemote-Capability: control-v2\r\n";
     if (action == Action::Stop) path = L"/v1/unavailable";
-    else if (action == Action::Approve || action == Action::Decline) {
+    else if (action == Action::Share || action == Action::Approve || action == Action::Decline) {
         if (request.size() != 32 || request.find_first_not_of(L"0123456789abcdef") != request.npos)
             return {400};
         headers += L"X-WeRemote-Request: " + request + L"\r\n";
         path = L"/v1/decline";
-        if (action == Action::Approve) {
+        if (action == Action::Share) {
+            // Bind the short-lived code to this request. The Direct Network
+            // configuration and its reusable token are never read or changed.
+            std::string code(pin.begin(), pin.end());
+            if (!isShortDirectToken(code)) return {400};
+            const std::string proof = std::string(request.begin(), request.end()) + code;
+            BYTE hash[32]{};
+            DWORD size = sizeof hash;
+            if (!CryptHashCertificate2(BCRYPT_SHA256_ALGORITHM, 0, nullptr,
+                    reinterpret_cast<const BYTE*>(proof.data()), static_cast<DWORD>(proof.size()),
+                    hash, &size) || size != sizeof hash) return {500};
+            headers += L"X-WeRemote-Code-Hash: ";
+            constexpr wchar_t hex[] = L"0123456789abcdef";
+            for (BYTE b : hash) {
+                headers += hex[b >> 4];
+                headers += hex[b & 15];
+            }
+            headers += L"\r\n";
+            path = L"/v1/share";
+        } else if (action == Action::Approve) {
             if (pin.size() != 6 || pin.find_first_not_of(L"0123456789") != pin.npos) return {400};
             headers += L"X-WeRemote-Code: " + pin + L"\r\n";
             path = L"/v1/approve";

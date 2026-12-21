@@ -2,7 +2,7 @@
 #include <string>
 
 namespace tv::weremote {
-enum class Action { Enroll, Available, Stop, Approve, Decline };
+enum class Action { Enroll, Available, Stop, Share, Approve, Decline };
 struct Result {
     unsigned long status{};
     std::wstring organization;

@@ -21,6 +21,7 @@ BEGIN
     LTEXT "Test de consentement uniquement. Aucun écran ni contrôle à distance.", WR_MESSAGE, 20, 137, 285, 23, SS_NOPREFIX
     LTEXT "Code de session", WR_PIN_LABEL, 20, 170, 72, 13
     EDITTEXT WR_PIN, 94, 167, 55, 17, ES_NUMBER | ES_AUTOHSCROLL
+    EDITTEXT WR_PASSCODE, 78, 166, 78, 20, ES_READONLY | ES_CENTER
     PUSHBUTTON "Refuser", WR_DECLINE, 162, 166, 65, 20, BS_OWNERDRAW
     PUSHBUTTON "Autoriser", WR_ALLOW, 233, 166, 72, 20, BS_OWNERDRAW
     LTEXT "", WR_HINT, 12, 208, 155, 34

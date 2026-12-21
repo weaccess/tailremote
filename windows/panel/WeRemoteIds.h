@@ -16,3 +16,4 @@
 #define WR_TITLE 6115
 #define WR_SECTION 6116
 #define WR_VIDEO 6117
+#define WR_PASSCODE 6118

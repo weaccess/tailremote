@@ -3,6 +3,7 @@
 #include "WeRemoteIds.h"
 #include "weremote/Enrollment.h"
 #include "weremote/Control.h"
+#include "DirectNetwork.h"
 #include <thread>
 
 namespace tv::weremote {
@@ -27,7 +28,17 @@ struct Dialog {
     std::wstring request;
     std::thread worker, sharing;
     std::atomic_bool stop{true};
-    bool control{};
+    bool control{}, confirming{};
+    std::wstring passcode;
+    ULONGLONG codeDeadline{};
+
+    void clearPasscode() {
+        confirming = false;
+        codeDeadline = 0;
+        text(WR_PASSCODE, L"");
+        if (!passcode.empty()) SecureZeroMemory(passcode.data(), passcode.size() * sizeof(wchar_t));
+        passcode.clear();
+    }
 
     void endControl() {
         stop = true;
@@ -135,6 +146,7 @@ struct Dialog {
 
     void resetRequest() {
         endControl();
+        clearPasscode();
         control = false;
         request.clear();
         accepted = false;
@@ -144,7 +156,7 @@ struct Dialog {
 
     void render() {
         const bool idle = !worker.joinable() && !closing;
-        const bool pending = online && !request.empty() && !accepted;
+        const bool pending = online && !request.empty() && !accepted && !confirming;
         for (auto id : {WR_CODE_LABEL, WR_CODE, WR_ENROLL}) visible(id, !registered);
         visible(WR_ORG, registered);
         visible(WR_ONLINE, registered);
@@ -157,10 +169,14 @@ struct Dialog {
         text(WR_HINT, online ? L"Masquer garde le poste disponible. Une demande affichée sera refusée ou son accord retiré." : L"");
         InvalidateRect(GetDlgItem(window, WR_ONLINE), nullptr, TRUE);
         text(WR_ONLINE, online ? L"Arrêter la disponibilité" : L"Me rendre disponible");
-        for (auto id : {WR_PIN_LABEL, WR_PIN, WR_ALLOW}) visible(id, pending);
-        visible(WR_DECLINE, pending || accepted);
-        text(WR_DECLINE, accepted ? L"Retirer" : L"Refuser");
-        enable(WR_ALLOW, idle && pending && GetWindowTextLengthW(GetDlgItem(window, WR_PIN)) == 6);
+        visible(WR_PIN, pending && !control);
+        visible(WR_PIN_LABEL, (pending && !control) || confirming);
+        text(WR_PIN_LABEL, confirming ? L"Code unique" : L"Code de session");
+        visible(WR_PASSCODE, confirming && !passcode.empty());
+        visible(WR_ALLOW, pending);
+        visible(WR_DECLINE, pending || accepted || confirming);
+        text(WR_DECLINE, accepted ? L"Retirer" : confirming ? L"Annuler" : L"Refuser");
+        enable(WR_ALLOW, idle && pending && (control || GetWindowTextLengthW(GetDlgItem(window, WR_PIN)) == 6));
         enable(WR_DECLINE, idle || (accepted && control));
         text(WR_ALLOW, control ? L"Partager" : L"Autoriser");
     }
@@ -168,9 +184,22 @@ struct Dialog {
     void start(Action next) {
         if (worker.joinable()) return;
         KillTimer(window, heartbeat);
-        if (next == Action::Stop || next == Action::Decline) stop = true;
+        if (next == Action::Stop || next == Action::Decline) {
+            stop = true;
+            clearPasscode();
+        }
         action = next;
         auto pin = field(window, WR_PIN);
+        if (next == Action::Share) {
+            const auto token = generateDirectToken();
+            if (token.empty()) {
+                text(WR_STATUS, L"Impossible de créer le code. Réessayez.");
+                SetTimer(window, heartbeat, 5000, nullptr);
+                return;
+            }
+            passcode.assign(token.begin(), token.end());
+            pin = passcode;
+        }
         auto address = field(window, WR_SERVER);
         auto code = field(window, WR_CODE);
         if (action == Action::Enroll) {
@@ -234,23 +263,36 @@ struct Dialog {
                 resetRequest();
                 if (!result.request.empty() && !closing) { restore(); FlashWindow(window, TRUE); }
             }
-            // A heartbeat, a changed request or an old test approval can
-            // never start a desktop session. Only the local click can.
-            bool explicitGrant = action == Action::Approve && control && result.control &&
-                request == result.request && !closing && !dismissAfter;
+            // Approval is useful only to the same visible dialog that
+            // generated this request's code. A restart cannot resume sharing.
+            bool localGrant = confirming && !passcode.empty() && control && result.control &&
+                request == result.request && !closing && !dismissAfter && IsWindowVisible(window) &&
+                !IsIconic(window) && GetTickCount64() < codeDeadline;
             request = result.request;
             control = result.control;
             accepted = !request.empty() && result.state == L"approved";
-            if (accepted) {
+            if (control && result.state == L"confirming") {
+                if (action == Action::Share && !passcode.empty() && !closing && !dismissAfter) {
+                    confirming = true;
+                    codeDeadline = GetTickCount64() + 60000;
+                    text(WR_PASSCODE, (passcode.substr(0, 3) + L"-" + passcode.substr(3)).c_str());
+                }
+                if (!confirming || GetTickCount64() >= codeDeadline) {
+                    start(Action::Decline);
+                    return;
+                }
+                text(WR_MESSAGE, L"Dictez ce code à l’administrateur de confiance. Il a 60 s pour le saisir. Le partage commencera après vérification.");
+            } else if (accepted) {
+                clearPasscode();
                 text(WR_PIN, L"");
                 if (control) {
-                    if (explicitGrant) beginControl();
+                    if (localGrant && !sharing.joinable()) beginControl();
                     text(WR_MESSAGE, stop ? L"Partage terminé ou interrompu. Retirez l’accord avant de réessayer." :
                         L"PARTAGE AUTORISÉ · Écran, clavier et souris pendant 60 s au maximum. Cliquez sur Retirer pour arrêter.");
                 } else text(WR_MESSAGE, L"Accord temporaire donné. Aucun écran partagé. Cliquez sur Retirer pour mettre fin au test.");
             } else if (!request.empty()) {
                 text(WR_MESSAGE, control ?
-                    L"Prise en main pendant 60 s. L’administrateur verra votre écran et contrôlera clavier et souris. Vérifiez son identité et le code." :
+                    L"Autoriser cet administrateur à voir l’écran et à contrôler clavier et souris pendant 60 s ? Partager affichera un code à lui dicter." :
                     L"Demande de test de votre administrateur. Confirmez son identité et demandez-lui le code à six chiffres. Aucun partage d’écran.");
             } else {
                 resetRequest();
@@ -265,7 +307,7 @@ struct Dialog {
         if (!online || (status != 204 && !IsWindowVisible(window))) restore();
         render();
         if (registered && action == Action::Enroll) SetFocus(GetDlgItem(window, WR_ONLINE));
-        if (online) SetTimer(window, heartbeat, 5000, nullptr);
+        if (online) SetTimer(window, heartbeat, confirming ? 1000 : 5000, nullptr);
     }
 };
 
@@ -288,7 +330,7 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         GetObjectW(reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)), sizeof font, &font);
         font.lfWeight = FW_SEMIBOLD;
         p->heading = CreateFontIndirectW(&font);
-        for (int id : {WR_TITLE, WR_SECTION})
+        for (int id : {WR_TITLE, WR_SECTION, WR_PASSCODE})
             SendDlgItemMessageW(window, id, WM_SETFONT, reinterpret_cast<WPARAM>(p->heading), TRUE);
         auto server = controller();
         p->registered = !server.empty();
@@ -369,7 +411,10 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         }
         case WR_ENROLL: if (!p->registered) p->start(Action::Enroll); return TRUE;
         case WR_ONLINE: if (p->registered) p->start(p->online ? Action::Stop : Action::Available); return TRUE;
-        case WR_ALLOW: if (!p->request.empty() && !p->accepted) p->start(Action::Approve); return TRUE;
+        case WR_ALLOW:
+            if (!p->request.empty() && !p->accepted && !p->confirming)
+                p->start(p->control ? Action::Share : Action::Approve);
+            return TRUE;
         case WR_DECLINE: if (!p->request.empty()) p->start(Action::Decline); return TRUE;
         }
     }

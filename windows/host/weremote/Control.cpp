@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winhttp.h>
 #include "Control.h"
+#include "VideoProfile.h"
 #include "rtc/Session.h"
 #include <algorithm>
 #include <objbase.h>
@@ -52,10 +53,12 @@ void exchange(HINTERNET ws, std::atomic_bool& stop) {
         [](const Display& d) { return d.primary && !d.window; });
     if (primary == screens.end() || stop) return;
     Rtc rtc;
-    Session session(rtc, *primary, 30, 4000000, true);
+    const auto profile = takeVideoProfile(offer);
+    Session session(rtc, *primary, 30, profile.bitrate, true);
     session.restrictToInteractiveInput();
     if (!session.valid() || !session.answer(offer, "127.0.0.1", false, answer, err, "auto",
-            offer.find("H265/") != offer.npos ? "H265" : "H264", false, 0, 1920, 1080) || stop) return;
+            offer.find("H265/") != offer.npos ? "H265" : "H264", false,
+            profile.hevcLevel, profile.width, profile.height) || stop) return;
     int port = localPort(answer);
     if (!port) return;
     struct Socket {
