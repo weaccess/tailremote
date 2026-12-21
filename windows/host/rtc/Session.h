@@ -5,6 +5,8 @@
 #include "RtcMedia.h"
 #include <tailrtc.h>
 #include <atomic>
+#include <functional>
+#include <string_view>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -48,7 +50,12 @@ public:
     Session(Rtc&, Display, int fps, int maxBitrate, bool showCursor = false,
             Input::InputSink inputSink = nullptr, void* inputSinkCtx = nullptr);
     ~Session();
-    void restrictToInteractiveInput() { interactiveOnly_ = true; }
+    // Set before answer(). Restrict JSON input and forward only the
+    // WeRemote viewer namespace to the session-local dispatcher.
+    void restrictToInteractiveInput(std::function<void(std::string_view)> viewer) {
+        viewer_ = std::move(viewer);
+    }
+    bool setViewerAudio(bool enabled);
     bool valid() const { return transport_ != nullptr; }
 
     bool updateStream(std::optional<int> fps, std::optional<int> maxBitrate,
@@ -83,7 +90,7 @@ private:
     void syncAudioLocked(bool wantAudio);
 
     Rtc& rtc_;
-    bool interactiveOnly_ = false;
+    std::function<void(std::string_view)> viewer_;
     Display display_;
     Input input_;
     tailrtc_t* transport_ = nullptr;

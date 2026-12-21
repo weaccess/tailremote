@@ -162,6 +162,10 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
             return;
         }
         std::string_view msg(reinterpret_cast<const char*>(data), len);
+        if (self->viewer_ && msg.starts_with("wr:")) {
+            self->viewer_(msg);
+            return;
+        }
         if (msg == "request-keyframe") {
             const uint64_t now = GetTickCount64();
             uint64_t prev = self->lastKeyframeReqMs_.load(std::memory_order_relaxed);
@@ -177,7 +181,7 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
         }
         return;
     }
-    if (self->interactiveOnly_) return; // WeRemote uses only the native binary keyboard/mouse protocol.
+    if (self->viewer_) return; // WeRemote uses only the native binary keyboard/mouse protocol.
     std::string_view msg(reinterpret_cast<const char*>(data), len);
     if (msg.find("\"sas\"") != std::string_view::npos) {
         if (auto doc = JsonDoc::parse(msg); doc && doc["type"].str() == "sas") {
@@ -239,6 +243,16 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
         const int cap = std::max(kMinBitrateBps, maxBitrateLimit_);
         video_->setTargetBitrate(std::clamp(lastTargetBitrate_, kMinBitrateBps, cap));
     }
+}
+
+bool Session::setViewerAudio(bool enabled) {
+    std::lock_guard lock(negotiation_);
+    if (!viewer_ || !transport_ || closed_.load()) return false;
+    tailrtc_stats_t stats{};
+    tailrtc_get_stats(transport_, &stats);
+    if (enabled && !stats.audio_enabled) return false;
+    syncAudioLocked(enabled);
+    return loopback_.running() == enabled;
 }
 
 void Session::syncAudioLocked(bool wantAudio) {

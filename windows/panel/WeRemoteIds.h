@@ -17,3 +17,5 @@
 #define WR_SECTION 6116
 #define WR_VIDEO 6117
 #define WR_PASSCODE 6118
+#define WR_AUDIO 6119
+#define WR_CLIPBOARD 6120

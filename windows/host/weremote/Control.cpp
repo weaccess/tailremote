@@ -4,6 +4,8 @@
 #include "Control.h"
 #include "VideoProfile.h"
 #include "rtc/Session.h"
+#include "transfer/Transfer.h"
+#include <deque>
 #include <algorithm>
 #include <objbase.h>
 #include <sstream>
@@ -44,18 +46,95 @@ bool receive(HINTERNET ws, std::string& data, bool text) {
     }
 }
 
-void exchange(HINTERNET ws, std::atomic_bool& stop) {
+// Do not run clipboard, audio or display operations on TailRTC's I/O thread.
+// The queue and the permission snapshot live for one approved session only.
+struct ViewerCommands {
+    static constexpr size_t maxText = 16384;
+    std::mutex mutex;
+    std::deque<std::string> pending;
+
+    void enqueue(std::string_view msg) {
+        if (msg.size() > maxText + 16 || msg.find('\0') != msg.npos) return;
+        std::lock_guard lock(mutex);
+        if (pending.size() < 8) pending.emplace_back(msg);
+    }
+
+    void run(Session& session, const std::vector<Display>& screens, Permissions allow,
+             const std::atomic_bool& stop, std::stop_token token) {
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        std::unique_ptr<Transfer> clipboard;
+        auto info = [&] {
+            auto current = session.currentDisplayId();
+            std::string list = "wr:info:" + std::to_string(allow.audio) + "," + std::to_string(allow.clipboard);
+            for (const auto& screen : screens) {
+                const RECT& r = screen.bounds;
+                list += "," + std::to_string(r.right-r.left) + "x" + std::to_string(r.bottom-r.top)
+                        + (screen.id == current ? "*" : "");
+            }
+            session.sendMessage(list);
+        };
+        while (!stop && !token.stop_requested()) {
+            std::string msg;
+            {
+                std::lock_guard lock(mutex);
+                if (!pending.empty()) {
+                    msg = std::move(pending.front());
+                    pending.pop_front();
+                }
+            }
+            if (msg.empty()) { Sleep(20); continue; }
+            if (msg == "wr:list") {
+                info();
+            } else if (msg.starts_with("wr:display:")) {
+                bool switched = false;
+                for (size_t i = 0; i < screens.size(); ++i) {
+                    if (msg == "wr:display:" + std::to_string(i) && !stop) {
+                        switched = session.switchDisplay(screens[i], {}, {});
+                        break;
+                    }
+                }
+                if (!switched) session.sendMessage("wr:error:display");
+                info();
+            } else if (allow.audio && (msg == "wr:audio:1" || msg == "wr:audio:0")) {
+                bool enabled = msg.back() == '1';
+                session.sendMessage(session.setViewerAudio(enabled) ? msg : "wr:error:audio");
+            } else if (allow.clipboard && (msg == "wr:read" || msg.starts_with("wr:write:"))) {
+                if (!clipboard) clipboard = std::make_unique<Transfer>();
+                if (stop) break;
+                if (msg == "wr:read") {
+                    auto value = clipboard->clipboardText();
+                    if (value.empty() || value.size() > maxText)
+                        session.sendMessage("wr:error:read");
+                    else session.sendMessage("wr:text:" + value);
+                } else {
+                    auto value = msg.substr(9);
+                    bool ok = !value.empty() && value.size() <= maxText &&
+                        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+                                            static_cast<int>(value.size()), nullptr, 0) > 0 &&
+                        clipboard->setClipboardText(value);
+                    session.sendMessage(ok ? "wr:written" : "wr:error:write");
+                }
+            }
+        }
+        clipboard.reset();
+        if (SUCCEEDED(com)) CoUninitialize();
+    }
+};
+
+void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     std::string offer, answer, err;
     if (!receive(ws, offer, true) || stop || offer.rfind("v=0\r\n", 0) != 0 ||
         offer.find('\0') != offer.npos || offer.find("candidate:") != offer.npos) return;
     auto screens = displays();
+    std::erase_if(screens, [](const Display& d) { return d.window != nullptr; });
     auto primary = std::find_if(screens.begin(), screens.end(),
         [](const Display& d) { return d.primary && !d.window; });
     if (primary == screens.end() || stop) return;
     Rtc rtc;
     const auto profile = takeVideoProfile(offer);
+    ViewerCommands tools;
     Session session(rtc, *primary, 30, profile.bitrate, true);
-    session.restrictToInteractiveInput();
+    session.restrictToInteractiveInput([&](std::string_view msg) { tools.enqueue(msg); });
     if (!session.valid() || !session.answer(offer, "127.0.0.1", false, answer, err, "auto",
             offer.find("H265/") != offer.npos ? "H265" : "H264", false,
             profile.hevcLevel, profile.width, profile.height) || stop) return;
@@ -75,6 +154,9 @@ void exchange(HINTERNET ws, std::atomic_bool& stop) {
         connect(udp.fd, reinterpret_cast<sockaddr*>(&peer), sizeof peer) ||
         WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
                              answer.data(), static_cast<DWORD>(answer.size()))) return;
+    std::jthread commands([&](std::stop_token token) {
+        tools.run(session, screens, permissions, stop, token);
+    });
     std::thread outgoing([&] {
         char packet[2048];
         while (!stop) {
@@ -97,7 +179,7 @@ void exchange(HINTERNET ws, std::atomic_bool& stop) {
 
 // Takes ownership of the upgraded socket. A local stop also interrupts a
 // blocked receive when the network fails. No connection is ever retried.
-void controlSocket(HINTERNET ws, std::atomic_bool& stop) {
+void controlSocket(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     auto deadline = GetTickCount64() + 60000;
     std::thread watchdog([&] {
         while (!stop && GetTickCount64() < deadline) Sleep(50);
@@ -107,7 +189,7 @@ void controlSocket(HINTERNET ws, std::atomic_bool& stop) {
     WSADATA data{};
     if (WSAStartup(MAKEWORD(2, 2), &data) == 0) {
         if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
-            exchange(ws, stop);
+            exchange(ws, stop, permissions);
             CoUninitialize();
         }
         WSACleanup();

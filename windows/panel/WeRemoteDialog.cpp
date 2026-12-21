@@ -29,6 +29,7 @@ struct Dialog {
     std::thread worker, sharing;
     std::atomic_bool stop{true};
     bool control{}, confirming{};
+    Permissions granted{};
     std::wstring passcode;
     ULONGLONG codeDeadline{};
 
@@ -52,8 +53,8 @@ struct Dialog {
         restore();
         SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
         stop = false;
-        sharing = std::thread([this, id = request] {
-            runControl(id, stop);
+        sharing = std::thread([this, id = request, permissions = granted] {
+            runControl(id, stop, permissions);
             stop = true;
         });
     }
@@ -147,6 +148,8 @@ struct Dialog {
     void resetRequest() {
         endControl();
         clearPasscode();
+        granted = {};
+        for (auto id : {WR_AUDIO, WR_CLIPBOARD}) CheckDlgButton(window, id, BST_UNCHECKED);
         control = false;
         request.clear();
         accepted = false;
@@ -169,6 +172,10 @@ struct Dialog {
         text(WR_HINT, online ? L"Masquer garde le poste disponible. Une demande affichée sera refusée ou son accord retiré." : L"");
         InvalidateRect(GetDlgItem(window, WR_ONLINE), nullptr, TRUE);
         text(WR_ONLINE, online ? L"Arrêter la disponibilité" : L"Me rendre disponible");
+        for (auto id : {WR_AUDIO, WR_CLIPBOARD}) {
+            visible(id, control && !request.empty());
+            enable(id, pending && idle);
+        }
         visible(WR_PIN, pending && !control);
         visible(WR_PIN_LABEL, (pending && !control) || confirming);
         text(WR_PIN_LABEL, confirming ? L"Code unique" : L"Code de session");
@@ -197,6 +204,8 @@ struct Dialog {
                 SetTimer(window, heartbeat, 5000, nullptr);
                 return;
             }
+            granted.audio = IsDlgButtonChecked(window, WR_AUDIO) == BST_CHECKED;
+            granted.clipboard = IsDlgButtonChecked(window, WR_CLIPBOARD) == BST_CHECKED;
             passcode.assign(token.begin(), token.end());
             pin = passcode;
         }
@@ -292,7 +301,7 @@ struct Dialog {
                 } else text(WR_MESSAGE, L"Accord temporaire donné. Aucun écran partagé. Cliquez sur Retirer pour mettre fin au test.");
             } else if (!request.empty()) {
                 text(WR_MESSAGE, control ?
-                    L"Autoriser cet administrateur à voir l’écran et à contrôler clavier et souris pendant 60 s ? Partager affichera un code à lui dicter." :
+                    L"Autoriser l’accès à tous les écrans, au clavier et à la souris pendant 60 s ? Cochez les options souhaitées avant de partager." :
                     L"Demande de test de votre administrateur. Confirmez son identité et demandez-lui le code à six chiffres. Aucun partage d’écran.");
             } else {
                 resetRequest();
@@ -357,7 +366,7 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         return TRUE;
     case WM_SETTINGCHANGE: case WM_THEMECHANGED: p->colors(); return TRUE;
     case WM_CTLCOLORDLG: return reinterpret_cast<INT_PTR>(panel_ui::theme.surfaceBrush);
-    case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC: {
+    case WM_CTLCOLORBTN: case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC: {
         const auto& t = panel_ui::theme;
         auto dc = reinterpret_cast<HDC>(w);
         int id = GetDlgCtrlID(reinterpret_cast<HWND>(l));

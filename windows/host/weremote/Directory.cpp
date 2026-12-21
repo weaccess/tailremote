@@ -209,9 +209,9 @@ bool readCode(std::string& code) {
 }
 } // namespace
 
-void controlSocket(HINTERNET ws, std::atomic_bool& stop);
+void controlSocket(HINTERNET ws, std::atomic_bool& stop, Permissions permissions);
 
-void runControl(const std::wstring& id, std::atomic_bool& stop) {
+void runControl(const std::wstring& id, std::atomic_bool& stop, Permissions permissions) {
     Endpoint dest;
     Cert cert(nullptr, CertFreeCertificateContext);
     if (id.size() != 32 || id.find_first_not_of(L"0123456789abcdef") != id.npos ||
@@ -238,7 +238,7 @@ void runControl(const std::wstring& id, std::atomic_bool& stop) {
     HINTERNET ws = WinHttpWebSocketCompleteUpgrade(req.get(), 0);
     if (!ws) return;
     req.reset();
-    controlSocket(ws, stop);
+    controlSocket(ws, stop, permissions);
 }
 
 std::wstring controller() {
