@@ -159,7 +159,6 @@ add_executable(TailRemote WIN32
   host/Main.cpp
   Packaging/Icon.rc
   panel/WeRemoteDialog.cpp
-  panel/WeRemoteVideo.cpp
   panel/WeRemoteDialog.rc
   panel/Panel.cpp
   panel/PanelMessages.cpp

@@ -2,7 +2,6 @@
 #define WR_SERVER 6101
 #define WR_CODE 6102
 #define WR_ENROLL 6103
-#define WR_ONLINE 6104
 #define WR_STATUS 6105
 #define WR_PIN 6106
 #define WR_ALLOW 6107
@@ -14,8 +13,12 @@
 #define WR_QUIT 6113
 #define WR_HINT 6114
 #define WR_TITLE 6115
-#define WR_SECTION 6116
-#define WR_VIDEO 6117
 #define WR_PASSCODE 6118
 #define WR_AUDIO 6119
 #define WR_CLIPBOARD 6120
+#define WR_LABEL 6121
+#define WR_PASSWORD 6122
+#define WR_AGAIN 6123
+#define WR_REPEAT 6124
+#define WR_SAVE 6125
+#define WR_REMOVE 6126

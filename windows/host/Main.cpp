@@ -1,7 +1,6 @@
 #include "media/TimerResolution.h"
 #include "media/WgcTrayBridge.h"
 #include "cli/Cli.h"
-#include "WeRemoteDialog.h"
 #include "Firewall.h"
 #include "Host.h"
 #include "I18n.h"
@@ -292,15 +291,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
                 LocalFree(wargv);
                 return installer::runInstaller(instance, show);
             }
-            if (wargc == 2 && std::wstring_view(wargv[1]) == L"--weremote-video-test") {
-                LocalFree(wargv);
-                return tv::weremote::videoTest();
-            }
-            if (wargc == 2 && std::wstring_view(wargv[1]) == L"--weremote") {
-                LocalFree(wargv);
-                return tv::weremote::showDialog(nullptr);
-            }
-            if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--panel") {
+            if (wargc >= 2 && (std::wstring_view(wargv[1]) == L"--panel" || std::wstring_view(wargv[1]) == L"--weremote")) {
                 LocalFree(wargv);
                 return tv::runPanel(instance, args ? args : L"", show);
             }

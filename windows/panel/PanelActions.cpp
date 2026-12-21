@@ -495,15 +495,7 @@ void activate(int id) {
         return;
     }
     switch (id) {
-    case WeRemoteButton: {
-        // The availability window has its own lifetime, independent of the panel.
-        wchar_t exe[32768]{};
-        DWORD length = GetModuleFileNameW(nullptr, exe, ARRAYSIZE(exe));
-        if (!length || length >= ARRAYSIZE(exe) ||
-            reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", exe, L"--weremote", nullptr, SW_SHOWNORMAL)) <= 32)
-            MessageBoxW(window, L"Impossible d’ouvrir WeRemote.", L"TailRemote", MB_ICONERROR);
-        return;
-    }
+    case WrToggle: tv::weremote::toggle(); return;
     case RemoteUnlock: {
         bool enable = !model.remoteUnlock;
         serviceBusy = true;
@@ -582,10 +574,14 @@ void activate(int id) {
         return;
     }
     case TabTailscale:
+    case TabWeRemote:
     case TabDirect: {
-        ShareTab next = id == TabDirect ? ShareTab::Direct : ShareTab::Tailscale;
+        if (tv::weremote::locked() && id != TabWeRemote) return;
+        ShareTab next = id == TabWeRemote ? ShareTab::WeRemote : id == TabDirect ? ShareTab::Direct : ShareTab::Tailscale;
         if (shareTab != next) {
+            scrollY = 0;
             shareTab = next;
+            fitWindowHeight();
             saveShareTab(shareTab);
             if (portWindow)
                 DestroyWindow(portWindow);

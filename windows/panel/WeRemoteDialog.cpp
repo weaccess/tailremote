@@ -8,7 +8,7 @@
 
 namespace tv::weremote {
 namespace {
-constexpr UINT trayMessage = WM_APP + 74, reopen = WM_APP + 75;
+constexpr UINT trayMessage = WM_APP + 74;
 constexpr UINT completed = WM_APP + 73;
 constexpr UINT_PTR heartbeat = 1;
 
@@ -23,7 +23,12 @@ std::wstring field(HWND window, int id) {
 }
 
 struct Dialog {
-    HWND window{};
+    HWND window{}, owner{};
+    bool connected{}, password{}, automatic{};
+    void wipeFields() {
+        text(WR_PASSWORD, L"");
+        text(WR_REPEAT, L"");
+    }
     bool registered{}, online{}, closing{}, accepted{};
     std::wstring request;
     std::thread worker, sharing;
@@ -44,14 +49,14 @@ struct Dialog {
     void endControl() {
         stop = true;
         if (sharing.joinable()) {
-            SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(owner, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             sharing.join();
         }
     }
 
     void beginControl() {
         restore();
-        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        SetWindowPos(owner, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
         stop = false;
         sharing = std::thread([this, id = request, permissions = granted] {
             runControl(id, stop, permissions);
@@ -66,8 +71,9 @@ struct Dialog {
     UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
 
     void restore() {
-        ShowWindow(window, SW_RESTORE);
-        SetForegroundWindow(window);
+        SendMessageW(owner, openTab, 0, 0);
+        ShowWindow(owner, SW_RESTORE);
+        SetForegroundWindow(owner);
     }
 
     void tray(bool add) {
@@ -87,7 +93,7 @@ struct Dialog {
             start(Action::Decline);
         }
         tray(true);
-        ShowWindow(window, inTray ? SW_HIDE : SW_SHOWMINNOACTIVE);
+        ShowWindow(owner, inTray ? SW_HIDE : SW_SHOWMINNOACTIVE);
     }
 
     void menu() {
@@ -97,8 +103,8 @@ struct Dialog {
         AppendMenuW(popup, MF_STRING, 2, L"Arrêter et quitter WeRemote");
         POINT pt{};
         GetCursorPos(&pt);
-        SetForegroundWindow(window);
-        auto cmd = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, window, nullptr);
+        SetForegroundWindow(owner);
+        auto cmd = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, owner, nullptr);
         DestroyMenu(popup);
         if (cmd == 1) restore();
         if (cmd == 2) close();
@@ -107,14 +113,14 @@ struct Dialog {
     void colors() {
         panel_ui::initThemeColors();
         BOOL dark = panel_ui::theme.darkMode;
-        DwmSetWindowAttribute(window, 20, &dark, sizeof dark);
+        DwmSetWindowAttribute(owner, 20, &dark, sizeof dark);
         RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
     void button(const DRAWITEMSTRUCT& b) {
         const auto& t = panel_ui::theme;
         bool primary = b.CtlID == WR_ALLOW || b.CtlID == WR_ENROLL ||
-                       (b.CtlID == WR_ONLINE && !online);
+                       b.CtlID == WR_SAVE;
         bool disabled = (b.itemState & ODS_DISABLED) != 0;
         bool down = (b.itemState & ODS_SELECTED) != 0;
         auto dc = b.hDC;
@@ -149,31 +155,49 @@ struct Dialog {
         endControl();
         clearPasscode();
         granted = {};
+        automatic = false;
         for (auto id : {WR_AUDIO, WR_CLIPBOARD}) CheckDlgButton(window, id, BST_UNCHECKED);
         control = false;
         request.clear();
         accepted = false;
         text(WR_PIN, L"");
-        text(WR_MESSAGE, L"Aucune session en cours. Chaque demande nécessite votre autorisation.");
+        text(WR_MESSAGE, L"");
     }
 
     void render() {
         const bool idle = !worker.joinable() && !closing;
         const bool pending = online && !request.empty() && !accepted && !confirming;
-        for (auto id : {WR_CODE_LABEL, WR_CODE, WR_ENROLL}) visible(id, !registered);
+        const bool configure = registered && !online;
+        const bool waiting = online && request.empty();
+        for (auto id : {WR_TITLE, WR_SERVER, WR_CODE_LABEL, WR_CODE, WR_ENROLL}) visible(id, !registered);
         visible(WR_ORG, registered);
-        visible(WR_ONLINE, registered);
+        RECT pos{0, registered ? 17L : 68L, 286, registered ? 38L : 99L};
+        MapDialogRect(window, &pos);
+        MoveWindow(GetDlgItem(window, WR_STATUS), pos.left, pos.top, pos.right, pos.bottom-pos.top, TRUE);
         enable(WR_SERVER, !registered && idle);
         enable(WR_CODE, idle);
         enable(WR_ENROLL, idle);
-        enable(WR_ONLINE, idle);
-        visible(WR_QUIT, online);
-        text(IDCANCEL, online ? L"Masquer" : L"Fermer");
-        text(WR_HINT, online ? L"Masquer garde le poste disponible. Une demande affichée sera refusée ou son accord retiré." : L"");
-        InvalidateRect(GetDlgItem(window, WR_ONLINE), nullptr, TRUE);
-        text(WR_ONLINE, online ? L"Arrêter la disponibilité" : L"Me rendre disponible");
+        visible(WR_QUIT, waiting);
+        visible(WR_HINT, waiting);
+        visible(WR_MESSAGE, registered);
+        for (auto id : {WR_LABEL, WR_PASSWORD, WR_AGAIN, WR_REPEAT, WR_SAVE, WR_REMOVE}) {
+            visible(id, configure && (id != WR_REMOVE || password));
+            enable(id, configure && idle);
+        }
+        if (configure) {
+            text(WR_ORG, (L"Annuaire · " + field(window, WR_SERVER)).c_str());
+            text(WR_MESSAGE, password ?
+                L"Accès par mot de passe activé. Remplacez-le ou supprimez-le pour exiger un code à chaque connexion." :
+                L"Facultatif · Autoriser la prise en main sans confirmation locale. Utilisez 14 à 64 caractères ASCII, chiffres et lettres.");
+            text(WR_SAVE, password ? L"Remplacer" : L"Autoriser l’accès");
+        } else if (waiting) {
+            text(WR_MESSAGE, password ?
+                L"Accès par mot de passe activé. Désactivez la disponibilité pour modifier cette autorisation." :
+                L"Chaque prise en main nécessite votre accord et un code unique.");
+        }
+        panel_ui::render(true);
         for (auto id : {WR_AUDIO, WR_CLIPBOARD}) {
-            visible(id, control && !request.empty());
+            visible(id, control && !automatic && !request.empty());
             enable(id, pending && idle);
         }
         visible(WR_PIN, pending && !control);
@@ -188,7 +212,7 @@ struct Dialog {
         text(WR_ALLOW, control ? L"Partager" : L"Autoriser");
     }
 
-    void start(Action next) {
+    void start(Action next, std::wstring secret = {}) {
         if (worker.joinable()) return;
         KillTimer(window, heartbeat);
         if (next == Action::Stop || next == Action::Decline) {
@@ -196,7 +220,8 @@ struct Dialog {
             clearPasscode();
         }
         action = next;
-        auto pin = field(window, WR_PIN);
+        auto pin = next == Action::Password ? std::move(secret) : field(window, WR_PIN);
+        wipeFields();
         if (next == Action::Share) {
             const auto token = generateDirectToken();
             if (token.empty()) {
@@ -227,10 +252,11 @@ struct Dialog {
         }
         // Only the UI thread accesses controls. It joins the worker before
         // consuming the result or releasing this window's state.
-        worker = std::thread([this, address, code, pin, id = request, next] {
+        worker = std::thread([this, address, code, pin = std::move(pin), id = request, next]() mutable {
             result = next == Action::Enroll
                 ? enroll(std::string(address.begin(), address.end()), std::string(code.begin(), code.end()))
                 : respond(next, id, pin);
+            SecureZeroMemory(pin.data(), pin.size() * sizeof(wchar_t));
             PostMessageW(window, completed, 0, 0);
         });
         render();
@@ -242,14 +268,19 @@ struct Dialog {
         KillTimer(window, heartbeat);
         if (worker.joinable()) { text(WR_STATUS, L"Fermeture en cours…"); return; }
         if (online) start(Action::Stop);
-        else EndDialog(window, 0);
+        else DestroyWindow(owner);
     }
 
     void finish() {
         if (!worker.joinable()) return;
         worker.join();
         const auto status = result.status;
-        if (action == Action::Enroll) {
+        if (action == Action::Password) {
+            password = hasPassword();
+            text(WR_STATUS, status != 204 ? L"Modification non confirmée. Vérifiez le contrôleur et réessayez." :
+                password ? L"Mot de passe enregistré. Activez la disponibilité pour recevoir les demandes." :
+                           L"Autorisation supprimée. Le code unique reste disponible.");
+        } else if (action == Action::Enroll) {
             registered = status == 201;
             text(WR_STATUS, registered ? L"Poste inscrit. Vous pouvez vous rendre disponible." :
                 status == 403 ? L"Code expiré, refusé ou déjà utilisé. Demandez un nouveau code." :
@@ -257,26 +288,29 @@ struct Dialog {
                 status == 400 ? L"Vérifiez le serveur, le nom du poste et le code." :
                 L"Échec de l’inscription. Vérifiez le réseau et le certificat HTTPS.");
         } else if (action == Action::Stop) {
-            online = false;
+            connected = online = false;
             resetRequest();
             text(WR_STATUS, status == 204 ? L"Disponibilité arrêtée." : L"Arrêt local. La disponibilité expirera sur le serveur.");
         } else if (status == 401 || status == 403 || status == 404) {
-            online = false;
+            connected = online = false;
             resetRequest();
             text(WR_STATUS, status == 404 ? L"Mettez à jour le contrôleur WeRemote." : L"Identité refusée, expirée ou révoquée.");
         } else if (status == 204 && !result.organization.empty()) {
-            online = true;
+            connected = online = true;
             text(WR_ORG, (L"Organisation : " + result.organization).c_str());
             text(WR_STATUS, L"En ligne · disponible pour les demandes.");
-            if (request != result.request) {
+            const bool fresh = request != result.request;
+            if (fresh) {
                 resetRequest();
-                if (!result.request.empty() && !closing) { restore(); FlashWindow(window, TRUE); }
+                if (!result.request.empty() && !closing) { restore(); FlashWindow(owner, TRUE); }
             }
-            // Approval is useful only to the same visible dialog that
-            // generated this request's code. A restart cannot resume sharing.
-            bool localGrant = confirming && !passcode.empty() && control && result.control &&
-                request == result.request && !closing && !dismissAfter && IsWindowVisible(window) &&
-                !IsIconic(window) && GetTickCount64() < codeDeadline;
+            // A password grant is valid only on a fresh request while the
+            // enrolled user has already enabled availability in this process.
+            automatic = fresh ? action == Action::Available && password &&
+                result.control && result.state == L"approved" && !result.grant.empty() : automatic;
+            bool localGrant = !closing && !dismissAfter && IsWindowVisible(window) && !IsIconic(owner) &&
+                ((automatic && fresh) || (confirming && !passcode.empty() && control && result.control &&
+                !fresh && GetTickCount64() < codeDeadline));
             request = result.request;
             control = result.control;
             accepted = !request.empty() && result.state == L"approved";
@@ -297,25 +331,27 @@ struct Dialog {
                 if (control) {
                     if (localGrant && !sharing.joinable()) beginControl();
                     text(WR_MESSAGE, stop ? L"Partage terminé ou interrompu. Retirez l’accord avant de réessayer." :
-                        L"PARTAGE AUTORISÉ · Écran, clavier et souris pendant 60 s au maximum. Cliquez sur Retirer pour arrêter.");
+                        automatic ? L"PARTAGE ACTIF · Accès par mot de passe. Cliquez sur Retirer pour arrêter." :
+                        L"PARTAGE AUTORISÉ · Écran, clavier et souris. Cliquez sur Retirer pour arrêter.");
                 } else text(WR_MESSAGE, L"Accord temporaire donné. Aucun écran partagé. Cliquez sur Retirer pour mettre fin au test.");
             } else if (!request.empty()) {
                 text(WR_MESSAGE, control ?
-                    L"Autoriser l’accès à tous les écrans, au clavier et à la souris pendant 60 s ? Cochez les options souhaitées avant de partager." :
+                    L"Autoriser l’accès à tous les écrans, au clavier et à la souris ? Cochez les options souhaitées avant de partager." :
                     L"Demande de test de votre administrateur. Confirmez son identité et demandez-lui le code à six chiffres. Aucun partage d’écran.");
             } else {
                 resetRequest();
             }
         } else {
+            connected = false;
             resetRequest();
             text(WR_STATUS, status == 409 ? L"Demande terminée ou code incorrect." : L"Échange impossible. Vérifiez la connexion HTTPS.");
         }
         if (closing) { close(); return; }
         if (dismissAfter) { dismissAfter = false; if (online) { render(); SetTimer(window, heartbeat, 5000, nullptr); dismiss(); return; } }
         tray(online);
-        if (!online || (status != 204 && !IsWindowVisible(window))) restore();
+        if (!online && !IsWindowVisible(owner)) restore();
         render();
-        if (registered && action == Action::Enroll) SetFocus(GetDlgItem(window, WR_ONLINE));
+        if (registered && action == Action::Enroll) SetFocus(owner);
         if (online) SetTimer(window, heartbeat, confirming ? 1000 : 5000, nullptr);
     }
 };
@@ -326,6 +362,7 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         p = reinterpret_cast<Dialog*>(l);
         SetWindowLongPtrW(window, DWLP_USER, l);
         p->window = window;
+        p->owner = GetParent(window);
         p->icon.cbSize = sizeof(p->icon);
         p->icon.hWnd = window;
         p->icon.uID = 1;
@@ -339,17 +376,18 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         GetObjectW(reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)), sizeof font, &font);
         font.lfWeight = FW_SEMIBOLD;
         p->heading = CreateFontIndirectW(&font);
-        for (int id : {WR_TITLE, WR_SECTION, WR_PASSCODE})
+        for (int id : {WR_TITLE, WR_ORG, WR_PASSCODE})
             SendDlgItemMessageW(window, id, WM_SETFONT, reinterpret_cast<WPARAM>(p->heading), TRUE);
         auto server = controller();
         p->registered = !server.empty();
+        p->password = p->registered && hasPassword();
+        for (int id : {WR_PASSWORD, WR_REPEAT}) SendDlgItemMessageW(window, id, EM_SETLIMITTEXT, 65, 0);
         p->text(WR_SERVER, p->registered ? server.c_str() : L"annuaire.weaccess.pro");
         p->text(WR_STATUS, p->registered ? L"Poste déjà inscrit sur ce profil Windows." : L"Vérifiez le serveur avant de saisir votre code.");
         SendDlgItemMessageW(window, WR_SERVER, EM_SETLIMITTEXT, 260, 0);
         SendDlgItemMessageW(window, WR_CODE, EM_SETLIMITTEXT, 96, 0);
         SendDlgItemMessageW(window, WR_PIN, EM_SETLIMITTEXT, 6, 0);
         p->render();
-        SetFocus(GetDlgItem(window, p->registered ? WR_ONLINE : WR_SERVER));
         return FALSE;
     }
     if (!p) return FALSE;
@@ -384,7 +422,7 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         if (l == WM_LBUTTONUP) p->restore();
         if (l == WM_RBUTTONUP) p->menu();
         return TRUE;
-    case reopen: p->restore(); return TRUE;
+
     case WM_TIMER:
         if (w == heartbeat && p->online && !p->closing) p->start(Action::Available);
         return TRUE;
@@ -403,23 +441,30 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
             return TRUE;
         }
         if (LOWORD(w) == WR_QUIT) { p->close(); return TRUE; }
-        if (LOWORD(w) == IDCANCEL) { p->dismiss(); return TRUE; }
+        if (LOWORD(w) == IDCANCEL) { PostMessageW(p->owner, WM_CLOSE, 0, 0); return TRUE; }
         if (LOWORD(w) == WR_PIN && HIWORD(w) == EN_CHANGE) {
             p->enable(WR_ALLOW, !p->worker.joinable() && GetWindowTextLengthW(GetDlgItem(window, WR_PIN)) == 6);
             return TRUE;
         }
         if (HIWORD(w) != BN_CLICKED || p->closing || p->worker.joinable()) return FALSE;
         switch (LOWORD(w)) {
-        case WR_VIDEO: {
-            wchar_t exe[32768]{};
-            DWORD length = GetModuleFileNameW(nullptr, exe, ARRAYSIZE(exe));
-            if (!length || length >= ARRAYSIZE(exe) ||
-                reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", exe, L"--weremote-video-test", nullptr, SW_SHOWNORMAL)) <= 32)
-                p->text(WR_STATUS, L"Impossible de lancer le test vidéo.");
+        case WR_SAVE: {
+            if (!p->registered || p->online) return TRUE;
+            auto secret = field(window, WR_PASSWORD), repeat = field(window, WR_REPEAT);
+            bool valid = secret.size() >= 14 && secret.size() <= 64 && secret == repeat &&
+                secret.find_first_of(L"0123456789") != secret.npos &&
+                secret.find_first_of(L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != secret.npos;
+            for (auto ch : secret) if (ch < 33 || ch > 126) valid = false;
+            SecureZeroMemory(repeat.data(), repeat.size() * sizeof(wchar_t));
+            if (valid) p->start(Action::Password, std::move(secret));
+            else {
+                SecureZeroMemory(secret.data(), secret.size() * sizeof(wchar_t));
+                p->text(WR_STATUS, L"Deux saisies identiques, 14 à 64 caractères sans espace, dont une lettre et un chiffre.");
+            }
             return TRUE;
         }
+        case WR_REMOVE: if (p->registered && !p->online && p->password) p->start(Action::Password); return TRUE;
         case WR_ENROLL: if (!p->registered) p->start(Action::Enroll); return TRUE;
-        case WR_ONLINE: if (p->registered) p->start(p->online ? Action::Stop : Action::Available); return TRUE;
         case WR_ALLOW:
             if (!p->request.empty() && !p->accepted && !p->confirming)
                 p->start(p->control ? Action::Share : Action::Approve);
@@ -429,23 +474,51 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
     }
     return FALSE;
 }
+Dialog page;
 } // namespace
 
-int showDialog(HWND owner) {
-    HANDLE single = CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.WeRemote.Dialog");
-    if (!single) return 1;
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        auto existing = FindWindowW(L"#32770", L"WeRemote — TailRemote");
-        if (existing) PostMessageW(existing, reopen, 0, 0);
-        CloseHandle(single);
-        return existing ? 0 : 1;
+void mount(HWND owner) {
+    CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(WR_DIALOG), owner,
+                       dialogProc, reinterpret_cast<LPARAM>(&page));
+}
+
+void place(bool visible, int width) {
+    if (!page.window) return;
+    if (!visible) {
+        if (IsWindowVisible(page.window)) page.wipeFields();
+        ShowWindow(page.window, SW_HIDE);
+        return;
     }
-    Dialog state;
-    auto rc = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(WR_DIALOG), owner,
-                              dialogProc, reinterpret_cast<LPARAM>(&state));
-    state.endControl();
-    if (state.worker.joinable()) state.worker.join();
-    CloseHandle(single);
-    return rc == -1 ? 1 : 0;
+    RECT rect{};
+    GetWindowRect(page.window, &rect);
+    const int left = (panel_ui::px(width) - (rect.right - rect.left)) / 2;
+    SetWindowPos(page.window, HWND_TOP, left, panel_ui::px(164), 0, 0,
+                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+bool enabled() { return page.online; }
+bool ready() { return page.online && page.connected; }
+bool locked() { return !page.request.empty(); }
+bool sharing() { return page.accepted && page.control && !page.stop; }
+bool canToggle() { return page.window && page.registered && !page.worker.joinable() && !page.closing; }
+void toggle() {
+    if (canToggle()) page.start(page.online ? Action::Stop : Action::Available);
+}
+bool dismissPanel() {
+    if (!page.window || (!page.online && !page.worker.joinable())) return false;
+    page.wipeFields();
+    page.dismiss();
+    return true;
+}
+bool handleKey(MSG& msg) {
+    return page.window && msg.message == WM_KEYDOWN && msg.wParam == VK_TAB &&
+        IsChild(page.window, msg.hwnd) && IsDialogMessageW(page.window, &msg);
+}
+void unmount() {
+    if (!page.window) return;
+    page.endControl();
+    if (page.worker.joinable()) page.worker.join();
+    DestroyWindow(page.window);
+    page.window = nullptr;
 }
 } // namespace tv::weremote

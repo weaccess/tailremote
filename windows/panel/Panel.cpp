@@ -45,7 +45,7 @@ int width = 520, height = 434;
 std::optional<QrCode> qr;
 
 static std::vector<int> focusOrder() {
-    std::vector<int> order{TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, WeRemoteButton, Copy, TsOpenConsole,
+    std::vector<int> order{TabTailscale, TabDirect, TabWeRemote, WinMinBtn, WinCloseBtn, WrToggle, Copy, TsOpenConsole,
                            TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) order.push_back(id);
     order.insert(order.end(), {FooterVersion, RemoteUnlock, Login});
@@ -53,6 +53,7 @@ static std::vector<int> focusOrder() {
 }
 
 static int hitPeerRelay(POINT pt) {
+    if (shareTab == ShareTab::WeRemote) return -1;
     for (size_t i = 0; i < peers.size(); ++i) {
         RECT rc = peerRelayLinkRect(i);
         if (!IsRectEmpty(&rc) && PtInRect(&rc, pt))
@@ -62,6 +63,7 @@ static int hitPeerRelay(POINT pt) {
 }
 
 static int hitPeerName(POINT pt) {
+    if (shareTab == ShareTab::WeRemote) return -1;
     for (size_t i = 0; i < peers.size(); ++i) {
         RECT rc = peerNameRect(i);
         if (!IsRectEmpty(&rc) && PtInRect(&rc, pt))
@@ -115,17 +117,18 @@ static int hitControl(POINT pt) {
     return 0;
 }
 
+static bool openWeRemote = false;
 static LRESULT onCreate(HWND w) {
     window = w;
     dpi = GetDpiForWindow(w);
     ensureD2D();
     colors();
-    shareTab = loadShareTab();
+    shareTab = openWeRemote ? ShareTab::WeRemote : loadShareTab();
     currentCardH = (shareTab == ShareTab::Tailscale) ? 120.0f : 72.0f;
     targetCardH = currentCardH;
     toggleAnim = model.directEnabled ? 1.0f : 0.0f;
 
-    tabAnim = shareTab == ShareTab::Direct ? 1.f : 0.f;
+    tabAnim = static_cast<float>(shareTab);
     MARGINS margins{0, 0, 1, 0};
     DwmExtendFrameIntoClientArea(w, &margins);
     tooltipHwnd = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP,
@@ -140,6 +143,7 @@ static LRESULT onCreate(HWND w) {
     resetRenderCache();
     hasFetched = false;
     fonts();
+    tv::weremote::mount(w);
     model.remoteUnlock = serviceInstalled();
     render(true);
     SetTimer(w, 1, 2000, nullptr);
@@ -239,6 +243,12 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
     switch (msg) {
     case WM_CREATE:
         return onCreate(w);
+    case tv::weremote::openTab:
+        activate(TabWeRemote);
+        return 0;
+    case WM_CLOSE:
+        if (tv::weremote::dismissPanel()) return 0;
+        break;
     case WM_PAINT:
         paint();
         return 0;
@@ -322,6 +332,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         }
         break;
     case WM_SIZE:
+        if (a == SIZE_MINIMIZED && tv::weremote::locked()) tv::weremote::dismissPanel();
         if (a != SIZE_MINIMIZED && LOWORD(b) > 0 && HIWORD(b) > 0) {
             if (theme.hwndRT && FAILED(theme.hwndRT->Resize(D2D1::SizeU(LOWORD(b), HIWORD(b)))))
                 discardPanelTarget();
@@ -331,6 +342,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         }
         return 0;
     case WM_MOUSEWHEEL: {
+        if (shareTab == ShareTab::WeRemote) return 0;
         int delta = MulDiv(GET_WHEEL_DELTA_WPARAM(a), px(48), WHEEL_DELTA);
         scrollY = std::clamp(scrollY - delta, 0, maxContentScroll());
         layout();
@@ -413,6 +425,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
     case WM_TIMER:
         return handlePanelTimer(w, a);
     case WM_DESTROY:
+        tv::weremote::unmount();
         for (UINT_PTR tid : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 11u, 12u, 13u, 14u})
             KillTimer(w, tid);
         if (portWindow && IsWindow(portWindow))
@@ -439,6 +452,7 @@ using namespace panel_ui;
 
 namespace tv {
 int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
+    openWeRemote = argStr == L"--weremote";
     if (argStr.find(L"--check-updates-silent") != std::wstring_view::npos)
         startupSilentCheck = true;
     else if (argStr.find(L"--check-updates") != std::wstring_view::npos)
@@ -457,6 +471,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
             if (auto existing = FindWindowW(mainClass, nullptr)) {
                 ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
                 SetForegroundWindow(existing);
+                if (openWeRemote) PostMessageW(existing, tv::weremote::openTab, 0, 0);
                 if (startupManualCheck)
                     PostMessageW(existing, triggerManualUpdateCheck, 0, 0);
                 else if (startupSilentCheck)
@@ -492,7 +507,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     auto w = CreateWindowExW(
         0, mainClass, L"TailRemote",
-        WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX,
+        (WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX) | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, std::min<int>(initW, work.right - work.left),
         std::min<int>(initH, work.bottom - work.top), nullptr, nullptr, instance, nullptr);
     if (!w) {
@@ -521,6 +536,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     UpdateWindow(w);
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (tv::weremote::handleKey(msg)) continue;
         if (portWindow && (msg.hwnd == portWindow || IsChild(portWindow, msg.hwnd))) {
             if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
                 DestroyWindow(portWindow);

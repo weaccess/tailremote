@@ -95,7 +95,7 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
 
         const float alphaH = 1.0f - std::exp(float(-dtSec * 22.0));
         const float alphaT = 1.0f - std::exp(float(-dtSec * 26.0));
-        float targetT = model.directEnabled ? 1.0f : 0.0f;
+        float targetT = (shareTab == ShareTab::WeRemote ? tv::weremote::enabled() : model.directEnabled) ? 1.0f : 0.0f;
         float dh = targetCardH - currentCardH;
         float dt = targetT - toggleAnim;
         bool doneH = std::fabs(dh) < 0.5f;
@@ -103,7 +103,7 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
         currentCardH = doneH ? targetCardH : (currentCardH + dh * alphaH);
         toggleAnim = doneT ? targetT : (toggleAnim + dt * alphaT);
 
-        float tabTarget = shareTab == ShareTab::Direct ? 1.f : 0.f;
+        float tabTarget = static_cast<float>(shareTab);
         bool doneTab = std::fabs(tabTarget - tabAnim) < .01f;
         tabAnim = doneTab ? tabTarget : tabAnim + (tabTarget - tabAnim) * alphaT;
         if (scrollY > maxContentScroll())

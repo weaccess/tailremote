@@ -6,7 +6,7 @@ namespace panel_ui {
 namespace {
 
 std::vector<int> visibleInteractiveIds() {
-    std::vector<int> ids{TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, WeRemoteButton, Copy, TsOpenConsole,
+    std::vector<int> ids{TabTailscale, TabDirect, TabWeRemote, WinMinBtn, WinCloseBtn, WrToggle, Copy, TsOpenConsole,
                          TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) ids.push_back(id);
     ids.insert(ids.end(), {FooterVersion, RemoteUnlock, Login});
@@ -15,7 +15,7 @@ std::vector<int> visibleInteractiveIds() {
 }
 
 bool isToggleId(int id) {
-    return id == Login || id == RemoteUnlock || id == DirToggle;
+    return id == Login || id == RemoteUnlock || id == DirToggle || id == WrToggle;
 }
 
 int stablePeerRuntimeId(const std::wstring &dns) {
@@ -29,7 +29,8 @@ int stablePeerRuntimeId(const std::wstring &dns) {
 
 std::wstring automationIdFor(int id) {
     switch (id) {
-    case WeRemoteButton: return L"WeRemote";
+    case TabWeRemote: return L"TabWeRemote";
+    case WrToggle: return L"WeRemoteToggle";
     case TabTailscale:  return L"TabTailscale";
     case TabDirect:     return L"TabDirect";
     case Copy:          return L"Copy";
@@ -56,6 +57,8 @@ std::wstring automationIdFor(int id) {
 
 std::wstring nameFor(int id) {
     switch (id) {
+    case TabWeRemote: return L"WeRemote";
+    case WrToggle: return L"Disponibilité WeRemote";
     case TabTailscale: return L"Tailscale";
     case TabDirect:    return L"LAN / VPN";
     case WinMinBtn:    return L"Minimize";
@@ -76,7 +79,7 @@ std::wstring nameFor(int id) {
 }
 
 long controlTypeFor(int id) {
-    if (id == TabTailscale || id == TabDirect) return UIA_TabItemControlTypeId;
+    if (id == TabTailscale || id == TabDirect || id == TabWeRemote) return UIA_TabItemControlTypeId;
     if (isToggleId(id)) return UIA_CheckBoxControlTypeId;
     return UIA_ButtonControlTypeId;
 }
@@ -431,7 +434,8 @@ public:
         if (!pRetVal) return E_POINTER;
         int id = resolveId();
         if (id < 0) return UIA_E_ELEMENTNOTAVAILABLE;
-        bool on = (id == Login)        ? model.login
+        bool on = (id == WrToggle) ? tv::weremote::enabled()
+                : (id == Login)        ? model.login
                 : (id == RemoteUnlock) ? model.remoteUnlock
                                        : model.directEnabled;
         *pRetVal = on ? ToggleState_On : ToggleState_Off;

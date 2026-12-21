@@ -1,4 +1,5 @@
 #pragma once
+#include "WeRemoteDialog.h"
 #include "Model.h"
 #include "I18n.h"
 #include "updater/Updater.h"
@@ -71,14 +72,14 @@ enum ID {
     TsOpenConsole = 31,
     TsCopyAiBtn = 32,
     DirCopyAiBtn = 33,
-    WeRemoteButton,
+    TabWeRemote, WrToggle,
     StatusLabel, SectionLabel, HostLabel, HintLabel, DirectTitle, DirectSubtitle, NoInterface,
     PeersTitle, EmptyLabel, FirstPeer
 };
 enum PortPopID { PortEdit = 151, PortApply = 152 };
 enum VddID { VddInstall = 301, VddCancel = 302 };
 
-enum class ShareTab { Tailscale, Direct };
+enum class ShareTab { Tailscale, Direct, WeRemote };
 
 constexpr int kRowH = 56;
 constexpr int kHeaderH = 48;

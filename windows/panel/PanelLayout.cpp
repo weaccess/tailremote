@@ -68,13 +68,13 @@ ShareTab loadShareTab() {
             ERROR_SUCCESS &&
         _wcsicmp(buf, L"direct") == 0)
         return ShareTab::Direct;
-    return ShareTab::Tailscale;
+    return _wcsicmp(buf, L"weremote") == 0 ? ShareTab::WeRemote : ShareTab::Tailscale;
 }
 
 void saveShareTab(ShareTab tab) {
     if (panel::isIsolated())
         return;
-    const wchar_t *val = tab == ShareTab::Direct ? L"direct" : L"tailscale";
+    const wchar_t *val = tab == ShareTab::WeRemote ? L"weremote" : tab == ShareTab::Direct ? L"direct" : L"tailscale";
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\TailRemote", L"ShareTab", REG_SZ, val,
                     DWORD((wcslen(val) + 1) * sizeof(wchar_t)));
 }
@@ -93,6 +93,7 @@ bool isTailscaleUnexpectedError() {
 }
 
 float desiredCardHeight() {
+    if (shareTab == ShareTab::WeRemote) return 72.f;
     if (shareTab == ShareTab::Tailscale) {
         if (!model.url.empty())
             return 120.0f;
@@ -122,7 +123,7 @@ void fitWindowHeight() {
     int minClientPx = px(kMinH);
     int maxAutoPx = std::min(px(kMaxAutoH), std::max(minClientPx, workH - frameY - px(48)));
 
-    int desiredClientDip = 82 + int(std::round(desiredCardHeight())) + 44 + devicesCardHeight() + 18 + kFooterH;
+    int desiredClientDip = shareTab == ShareTab::WeRemote ? 434 : 82 + int(std::round(desiredCardHeight())) + 44 + devicesCardHeight() + 18 + kFooterH;
     int targetClientPx = std::clamp(px(desiredClientDip), minClientPx, maxAutoPx);
     if (userResized && targetClientPx < curClientH)
         return;
@@ -143,8 +144,8 @@ void startCardAnimation() {
         fitWindowHeight();
         layout();
     }
-    float targetT = model.directEnabled ? 1.0f : 0.0f;
-    bool needAnim = std::fabs(tabAnim - (shareTab == ShareTab::Direct ? 1.f : 0.f)) >= 0.01f || std::fabs(targetCardH - currentCardH) >= 0.5f || std::fabs(targetT - toggleAnim) >= 0.01f;
+    float targetT = (shareTab == ShareTab::WeRemote ? tv::weremote::enabled() : model.directEnabled) ? 1.0f : 0.0f;
+    bool needAnim = std::fabs(tabAnim - (static_cast<float>(shareTab))) >= 0.01f || std::fabs(targetCardH - currentCardH) >= 0.5f || std::fabs(targetT - toggleAnim) >= 0.01f;
     if (window && needAnim) {
         if (animQpcFreq.QuadPart == 0)
             QueryPerformanceFrequency(&animQpcFreq);
@@ -189,7 +190,7 @@ void layout() {
     scrollY = std::clamp(scrollY, 0, maxContentScroll());
 
     // Fixed header: Left status | Center segmented Tailscale/LAN tabs | Right minimize & close
-    constexpr int kSegW = 178, kSegH = 26;
+    constexpr int kSegW = 266, kSegH = 26;
     constexpr int statusX = 16;
     int segX = (width - kSegW) / 2;
     float stateTw = measureTextWidth(controls[StatusLabel].text, fmtSemiBold.Get()) / (float(dpi * textScale) / 9600.0f);
@@ -198,12 +199,14 @@ void layout() {
     put(StatusLabel, statusX, 12, statePillW, 25);
     put(TabTailscale, segX + 2, 13, 86, kSegH - 4);
     put(TabDirect, segX + 90, 13, 86, kSegH - 4);
+    put(TabWeRemote, segX + 178, 13, 86, kSegH - 4);
     put(WinMinBtn, width - 82, 8, 36, 32);
     put(WinCloseBtn, width - 44, 8, 36, 32);
 
     // Scrollable middle content (Share This PC + My Devices)
     putScrollable(SectionLabel, 22, 54, width - 166, 20);
-    putScrollable(WeRemoteButton, width - 132, 51, 110, 26);
+    putScrollable(WrToggle, width - 74, 104, 38, 22);
+    tv::weremote::place(shareTab == ShareTab::WeRemote, width);
 
     // Tailscale card controls (card x = 20..width-20, h = 120; QR = 88x88 with exact 16dip top/bottom/right)
     int cardTop = 82;
@@ -339,7 +342,7 @@ void render(bool forceLayout) {
         c.language = model.language;
         appliedLanguage = model.language;
         fonts();
-        set(WeRemoteButton, L"WeRemote");
+        set(TabWeRemote, L"WeRemote");
         set(SectionLabel, T(tv::i18n::Key::SectionShareThisPc));
         set(TsOpenConsole, T(tv::i18n::Key::TailscaleOpenConsole));
         set(PeersTitle, T(tv::i18n::Key::SectionMyDevices));
@@ -418,15 +421,18 @@ void render(bool forceLayout) {
     showIfChanged(TsCopyAiBtn, showTs && tsUnexpected);
     enableIfChanged(TsCopyAiBtn, showTs && tsUnexpected);
 
+    const bool wr = shareTab == ShareTab::WeRemote;
     const bool showDirect = (shareTab == ShareTab::Direct);
     const bool showExpanded = showDirect && model.directEnabled;
     const bool hasDirectErr = !model.directError.empty();
-    set(DirectTitle, T(tv::i18n::Key::DirectCardTitle));
+    set(DirectTitle, wr ? L"WeRemote" : T(tv::i18n::Key::DirectCardTitle));
     set(DirPortPill, L":" + std::to_wstring(model.directPort));
     std::wstring sub = hasDirectErr        ? T(tv::i18n::Key::AiDirectFailed)
                      : model.directEnabled ? T(tv::i18n::Key::DirectSubtitleActive)
                                            : T(tv::i18n::Key::DirectSubtitleInactive);
-    set(DirectSubtitle, sub);
+    set(DirectSubtitle, wr ? (tv::weremote::ready() ? L"Connecté à l’annuaire" : L"Disponibilité dans l’annuaire") : sub);
+    showIfChanged(WrToggle, wr);
+    enableIfChanged(WrToggle, tv::weremote::canToggle());
     set(DirCopyAiBtn, T(dirAiCopied ? tv::i18n::Key::AiCopiedBtn : tv::i18n::Key::AiCopyBtn));
     set(DirCopyBtn, T(directCopied ? tv::i18n::Key::BtnCopied : tv::i18n::Key::BtnCopyLink));
     if (dirAiCopied != c.dirAiCopied) {
@@ -456,8 +462,8 @@ void render(bool forceLayout) {
         invalidateControl(DirQrBtn);
     }
 
-    showIfChanged(DirectTitle, showDirect);
-    showIfChanged(DirectSubtitle, showDirect);
+    showIfChanged(DirectTitle, showDirect || wr);
+    showIfChanged(DirectSubtitle, showDirect || wr);
     showIfChanged(DirToggle, showDirect);
     showIfChanged(DirCopyAiBtn, showDirect && hasDirectErr);
     showIfChanged(DirPortPill, showDirect);
@@ -492,7 +498,9 @@ void render(bool forceLayout) {
     c.dirActive = dirActive;
 
     const bool online = tsActive || dirActive;
-    const std::wstring nextState = !hasFetched         ? T(tv::i18n::Key::StatusStarting)
+    const std::wstring nextState = tv::weremote::sharing() ? L"Partage"
+                                   : tv::weremote::ready() ? L"Prêt"
+                                   : !hasFetched         ? T(tv::i18n::Key::StatusStarting)
                                    : !online           ? T(tv::i18n::Key::StatusOffline)
                                    : !model.displays   ? T(tv::i18n::Key::StatusNoDisplay)
                                    : model.connections ? tv::i18n::format(T(tv::i18n::Key::StatusConnectedFmt), L"{n}",
@@ -578,6 +586,7 @@ void render(bool forceLayout) {
         SetTimer(window, 1, c.fastPoll ? 300 : 2000, nullptr);
     }
 
+    for (int id = FirstPeer; id < int(controls.size()); ++id) controls[id].visible = !wr;
     c.initialized = true;
     startCardAnimation();
     if (needLayout)

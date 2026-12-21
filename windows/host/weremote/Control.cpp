@@ -180,9 +180,8 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
 // Takes ownership of the upgraded socket. A local stop also interrupts a
 // blocked receive when the network fails. No connection is ever retried.
 void controlSocket(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
-    auto deadline = GetTickCount64() + 60000;
     std::thread watchdog([&] {
-        while (!stop && GetTickCount64() < deadline) Sleep(50);
+        while (!stop) Sleep(50);
         stop = true;
         WinHttpCloseHandle(ws);
     });

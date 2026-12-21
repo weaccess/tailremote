@@ -52,7 +52,19 @@ CRYPT_KEY_PROV_INFO provider() {
     return p;
 }
 
+// This local identifier selects the user-authorized password configuration.
+// It is not a password or a login credential. Never persist the password here.
+std::wstring grantId() {
+    wchar_t value[33]{};
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, profile, L"Grant", RRF_RT_REG_SZ,
+                     nullptr, value, &size) != ERROR_SUCCESS) return {};
+    std::wstring id(value);
+    return id.size() == 32 && id.find_first_not_of(L"0123456789abcdef") == id.npos ? id : L"";
+}
+
 bool forget() {
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"Grant");
     HCRYPTPROV handle{};
     if (!CryptAcquireContextW(&handle, container, MS_ENH_RSA_AES_PROV_W,
                               PROV_RSA_AES, CRYPT_DELETEKEYSET) &&
@@ -114,7 +126,7 @@ bool load(Endpoint& dest, Cert& cert) {
 }
 
 DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
-           const wchar_t* path, std::wstring headers = {}, Result* result = nullptr) {
+           const wchar_t* path, std::wstring headers = {}, Result* result = nullptr, std::string* password = nullptr) {
     Http session(WinHttpOpen(L"TailRemote/WeRemote", WINHTTP_ACCESS_TYPE_NO_PROXY,
                              nullptr, nullptr, 0), WinHttpCloseHandle);
     if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 5000)) return 0;
@@ -136,9 +148,14 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
         headers.append(code.begin(), code.end());
         headers += L"\r\n";
     }
+    void* body = len ? name : nullptr;
+    if (password && !password->empty()) {
+        body = password->data();
+        len = static_cast<DWORD>(password->size());
+    }
     DWORD status = 0, size = sizeof(status);
     if (!WinHttpSendRequest(request.get(), headers.c_str(), DWORD(headers.size()),
-                            len ? name : nullptr, len, len, 0) ||
+                            body, len, len, 0) ||
         !WinHttpReceiveResponse(request.get(), nullptr) ||
         !WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              nullptr, &status, &size, nullptr)) {
@@ -155,6 +172,7 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
         result->organization = header(L"X-WeRemote-Organization");
         result->request = header(L"X-WeRemote-Request");
         result->control = header(L"X-WeRemote-Mode") == L"control";
+        result->grant = header(L"X-WeRemote-Grant");
         result->state = header(L"X-WeRemote-State");
     }
     return status;
@@ -263,12 +281,32 @@ Result enroll(const std::string& address, const std::string& code) {
     return {status};
 }
 
+bool hasPassword() { return !grantId().empty(); }
+
 Result respond(Action action, const std::wstring& request, const std::wstring& pin) {
     Cert cert(nullptr, CertFreeCertificateContext);
     Endpoint dest;
     if (!load(dest, cert)) return {401};
     const wchar_t* path = L"/v1/availability";
     std::wstring headers = L"X-WeRemote-Capability: control-v2\r\n";
+    if (action == Action::Password) {
+        // Forget the previous local opt-in even when the network is down.
+        auto deleted = RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"Grant");
+        if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND) return {500};
+        Result out;
+        std::string secret(pin.begin(), pin.end());
+        out.status = send(dest, cert, {}, L"/v1/password", headers, &out, &secret);
+        SecureZeroMemory(secret.data(), secret.size());
+        if (out.status == 204 && !pin.empty()) {
+            if (out.grant.size() != 32 || out.grant.find_first_not_of(L"0123456789abcdef") != out.grant.npos ||
+                RegSetKeyValueW(HKEY_CURRENT_USER, profile, L"Grant", REG_SZ,
+                                out.grant.c_str(), 33 * sizeof(wchar_t)) != ERROR_SUCCESS) return {500};
+        }
+        return out;
+    }
+    const auto grant = grantId();
+    if (action == Action::Available && !grant.empty())
+        headers += L"X-WeRemote-Grant: " + grant + L"\r\n";
     if (action == Action::Stop) path = L"/v1/unavailable";
     else if (action == Action::Share || action == Action::Approve || action == Action::Decline) {
         if (request.size() != 32 || request.find_first_not_of(L"0123456789abcdef") != request.npos)
@@ -302,6 +340,8 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
     } else if (action != Action::Available) return {400};
     Result result;
     result.status = send(dest, cert, {}, path, headers, &result);
+    if (action != Action::Available || grant.empty() || result.grant != grant)
+        result.grant.clear();
     return result;
 }
 
