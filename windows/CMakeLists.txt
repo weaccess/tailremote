@@ -157,6 +157,8 @@ target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi
 add_executable(TailRemote WIN32
   host/Main.cpp
   Packaging/Icon.rc
+  panel/WeRemoteDialog.cpp
+  panel/WeRemoteDialog.rc
   panel/Panel.cpp
   panel/PanelMessages.cpp
   panel/PanelLayout.cpp

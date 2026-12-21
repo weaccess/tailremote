@@ -1,5 +1,6 @@
 // WeRemote directory only. No desktop, local HTTP listener or control channel.
 #include "Directory.h"
+#include "Enrollment.h"
 #include <windows.h>
 #include <wincrypt.h>
 #include <winhttp.h>
@@ -110,13 +111,13 @@ bool load(Endpoint& dest, Cert& cert) {
     return cert && CertSetCertificateContextProperty(cert.get(), CERT_KEY_PROV_INFO_PROP_ID, 0, &p);
 }
 
-DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code) {
+DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
+           const wchar_t* path, std::wstring headers = {}, Result* result = nullptr) {
     Http session(WinHttpOpen(L"TailRemote/WeRemote", WINHTTP_ACCESS_TYPE_NO_PROXY,
                              nullptr, nullptr, 0), WinHttpCloseHandle);
     if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 5000)) return 0;
     Http conn(WinHttpConnect(session.get(), dest.host.c_str(), dest.port, 0), WinHttpCloseHandle);
     if (!conn) return 0;
-    const auto path = code.empty() ? L"/v1/presence" : L"/v1/enroll";
     Http request(WinHttpOpenRequest(conn.get(), L"POST", path, nullptr, nullptr,
                                    nullptr, WINHTTP_FLAG_SECURE), WinHttpCloseHandle);
     DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
@@ -124,7 +125,6 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code) {
         !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)) ||
         !WinHttpSetOption(request.get(), WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
                           const_cast<CERT_CONTEXT*>(cert.get()), sizeof(CERT_CONTEXT))) return 0;
-    std::wstring headers;
     char name[MAX_COMPUTERNAME_LENGTH + 1]{};
     DWORD len = 0;
     if (!code.empty()) {
@@ -142,6 +142,17 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code) {
                              nullptr, &status, &size, nullptr)) {
         std::fprintf(stderr, "WinHTTP %lu\n", GetLastError());
         return 0;
+    }
+    if (result && status == 204) {
+        auto header = [&](const wchar_t* field) -> std::wstring {
+            wchar_t value[96]{};
+            DWORD bytes = sizeof(value);
+            if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CUSTOM, field, value, &bytes, nullptr)) return {};
+            return std::wstring(value, bytes / sizeof(wchar_t));
+        };
+        result->organization = header(L"X-WeRemote-Organization");
+        result->request = header(L"X-WeRemote-Request");
+        result->state = header(L"X-WeRemote-State");
     }
     return status;
 }
@@ -195,6 +206,51 @@ bool readCode(std::string& code) {
 }
 } // namespace
 
+std::wstring controller() {
+    Cert cert(nullptr, CertFreeCertificateContext);
+    Endpoint dest;
+    if (!load(dest, cert)) return {};
+    return dest.host + (dest.port == 443 ? L"" : L":" + std::to_wstring(dest.port));
+}
+
+Result enroll(const std::string& address, const std::string& code) {
+    Endpoint dest;
+    if (!dest.parse(address) || code.size() != 64 ||
+        code.find_first_not_of("0123456789abcdef") != code.npos) return {400};
+    Cert cert(nullptr, CertFreeCertificateContext);
+    if (!create(cert)) return {409};
+    if (!save(address, cert)) {
+        forget();
+        return {500};
+    }
+    auto status = send(dest, cert, code, L"/v1/enroll");
+    if (status != 201) forget();
+    return {status};
+}
+
+Result respond(Action action, const std::wstring& request, const std::wstring& pin) {
+    Cert cert(nullptr, CertFreeCertificateContext);
+    Endpoint dest;
+    if (!load(dest, cert)) return {401};
+    const wchar_t* path = L"/v1/availability";
+    std::wstring headers;
+    if (action == Action::Stop) path = L"/v1/unavailable";
+    else if (action == Action::Approve || action == Action::Decline) {
+        if (request.size() != 32 || request.find_first_not_of(L"0123456789abcdef") != request.npos)
+            return {400};
+        headers = L"X-WeRemote-Request: " + request + L"\r\n";
+        path = L"/v1/decline";
+        if (action == Action::Approve) {
+            if (pin.size() != 6 || pin.find_first_not_of(L"0123456789") != pin.npos) return {400};
+            headers += L"X-WeRemote-Code: " + pin + L"\r\n";
+            path = L"/v1/approve";
+        }
+    } else if (action != Action::Available) return {400};
+    Result result;
+    result.status = send(dest, cert, {}, path, headers, &result);
+    return result;
+}
+
 int directory(const std::vector<std::string>& args) {
     Cert cert(nullptr, CertFreeCertificateContext);
     Endpoint dest;
@@ -210,14 +266,9 @@ int directory(const std::vector<std::string>& args) {
         if (!readCode(code)) return error("Aucun code reçu. Vérifiez la console ou l’entrée standard.");
         if (code.size() != 64 || code.find_first_not_of("0123456789abcdef") != code.npos)
             return error("Code incorrect.");
-        if (!create(cert)) return error("Identité existante ou création impossible.");
-        if (!save(args[3], cert)) {
-            forget();
-            return error("Enregistrement local impossible.");
-        }
-        auto status = send(dest, cert, code);
+        auto status = enroll(args[3], code).status;
+        if (status == 409) return error("Identité existante ou création impossible.");
         if (status != 201) {
-            forget();
             std::fprintf(stderr, "Échec de l’enregistrement (HTTP %lu).\n", status);
             return 1;
         }
@@ -228,7 +279,7 @@ int directory(const std::vector<std::string>& args) {
         if (!load(dest, cert)) return error("Identité absente. Lancez weremote enroll.");
         std::puts("Présence WeRemote uniquement. Ctrl+C pour arrêter.");
         for (;;) {
-            auto status = send(dest, cert, {});
+            auto status = send(dest, cert, {}, L"/v1/presence");
             if (status == 401 || status == 403) return error("Identité refusée, expirée ou révoquée.");
             if (status != 204) std::fprintf(stderr, "Indisponible (HTTP %lu). Nouvel essai dans 15 s.\n", status);
             else std::puts("En ligne");

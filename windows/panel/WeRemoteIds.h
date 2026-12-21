@@ -1,0 +1,13 @@
+#define WR_DIALOG 6100
+#define WR_SERVER 6101
+#define WR_CODE 6102
+#define WR_ENROLL 6103
+#define WR_ONLINE 6104
+#define WR_STATUS 6105
+#define WR_PIN 6106
+#define WR_ALLOW 6107
+#define WR_DECLINE 6108
+#define WR_MESSAGE 6109
+#define WR_CODE_LABEL 6110
+#define WR_PIN_LABEL 6111
+#define WR_ORG 6112

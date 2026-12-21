@@ -74,13 +74,13 @@ static void drawControl(int id) {
                         sw, st.Get());
         rt->DrawLine(D2D1::Point2F(cx, cy + pxf(2.0f)), D2D1::Point2F(cx + pxf(3.4f), cy - pxf(1.6f)), br.Get(),
                         sw, st.Get());
-    } else if (id == TsOpenConsole) {
+    } else if (id == TsOpenConsole || id == WeRemoteButton) {
         COLORREF fill = pressed ? (darkMode ? RGB(48, 64, 92) : RGB(220, 232, 255))
                         : hot   ? (darkMode ? RGB(44, 58, 82) : RGB(228, 238, 255))
                                 : tint;
         COLORREF edge = hot ? accent : (darkMode ? RGB(64, 88, 128) : RGB(196, 218, 252));
         fillRoundRect(0.0f, 0.0f, float(bw), float(bh), pxf(9.0f), fill, edge, 1.0f, 1.0f);
-        auto name = controls[TsOpenConsole].text;
+        auto name = control.text;
         float tw = measureTextWidth(name, fmtSemiBold.Get());
         float gap = pxf(6.0f), arrowW = pxf(10.0f);
         float totalW = tw + gap + arrowW;
@@ -554,6 +554,7 @@ void paint() {
                       pxf(float(devicesCardHeight())), pxf(14.0f), card, line, borderAlpha);
 
         drawControl(SectionLabel);
+        drawControl(WeRemoteButton);
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         rt->PushAxisAlignedClip(D2D1::RectF(0, float(px(82)-scrollY), float(client.right),
                                             pxf(82 + cardH)-scrollY), D2D1_ANTIALIAS_MODE_ALIASED);

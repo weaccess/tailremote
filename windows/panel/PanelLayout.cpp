@@ -202,7 +202,8 @@ void layout() {
     put(WinCloseBtn, width - 44, 8, 36, 32);
 
     // Scrollable middle content (Share This PC + My Devices)
-    putScrollable(SectionLabel, 22, 54, width - 44, 20);
+    putScrollable(SectionLabel, 22, 54, width - 166, 20);
+    putScrollable(WeRemoteButton, width - 132, 51, 110, 26);
 
     // Tailscale card controls (card x = 20..width-20, h = 120; QR = 88x88 with exact 16dip top/bottom/right)
     int cardTop = 82;
@@ -338,6 +339,7 @@ void render(bool forceLayout) {
         c.language = model.language;
         appliedLanguage = model.language;
         fonts();
+        set(WeRemoteButton, L"WeRemote");
         set(SectionLabel, T(tv::i18n::Key::SectionShareThisPc));
         set(TsOpenConsole, T(tv::i18n::Key::TailscaleOpenConsole));
         set(PeersTitle, T(tv::i18n::Key::SectionMyDevices));

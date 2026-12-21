@@ -1,5 +1,6 @@
 #include "BrowserSelect.h"
 #include "PanelState.h"
+#include "WeRemoteDialog.h"
 #include "WinFs.h"
 
 namespace panel_ui {
@@ -495,6 +496,7 @@ void activate(int id) {
         return;
     }
     switch (id) {
+    case WeRemoteButton: tv::weremote::showDialog(window); return;
     case RemoteUnlock: {
         bool enable = !model.remoteUnlock;
         serviceBusy = true;
