@@ -14,7 +14,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const auto args = tv::commandLineArgs();
     if (args.size() > 1) {
         const auto& cmd = args[1];
-        if (cmd == "weremote") return tv::runCli(args, true);
+        if (cmd == "weremote" || cmd == "--help" || cmd == "-h" || cmd == "help") return tv::runCli(args, true);
         if (cmd != "--weremote" && cmd != "--panel" && cmd != "--tray") return 2;
     }
     return tv::runPanel(instance, L"--weremote", show == SW_HIDE ? SW_SHOWNORMAL : show);

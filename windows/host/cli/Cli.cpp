@@ -84,24 +84,12 @@ void printHelp() {
         "\n"
         "Usage:\n"
         "  tailremote                         Open the TailRemote desktop window\n"
-        "  tailremote start [--headless]      Launch host in background and wait until ready\n"
-        "  tailremote stop                    Stop the running TailRemote host\n"
-        "  tailremote status                  Show host status, URL, displays, and online peers\n"
-        "  tailremote url                     Print this device's HTTPS remote desktop URL\n"
-        "  tailremote update                  Check for updates and install if available\n"
-        "  tailremote direct on [--port N]    Enable Direct Network (LAN / VPN) listener\n"
-        "  tailremote direct off              Disable Direct Network listener\n"
-        "  tailremote direct rotate-token     Generate a new Direct Network passcode\n"
-        "  tailremote display add [--width W] [--height H] [--hidpi]\n"
-        "                                     Create or resize the virtual display\n"
-        "  tailremote display remove          Remove the virtual display\n"
-        "  tailremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC\n"
         "  tailremote weremote enroll HOST[:PORT]   Register this Windows profile over HTTPS\n"
         "  tailremote weremote online               Report presence until Ctrl+C\n"
         "  tailremote weremote forget               Remove this profile's local key\n"
         "  tailremote --help                  Show this help message\n"
         "\n"
-        "Troubleshooting & agent guide: https://tailremote.com/SKILL.md\n",
+        "WeRemote: https://github.com/weaccess/weremote\n",
         stdout);
     std::fflush(stdout);
 }
