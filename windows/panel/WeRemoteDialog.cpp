@@ -258,7 +258,7 @@ struct Dialog {
         auto code = field(window, WR_CODE);
         if (action == Action::Enroll) {
             if (address.empty() || address.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:") != address.npos) {
-                text(WR_STATUS, L"Indiquez le serveur sans https://, par exemple annuaire.weaccess.pro.");
+                text(WR_STATUS, L"Indiquez le serveur sans https://, par exemple directory.remote.weaccess.pro.");
                 return;
             }
             if (code.size() != 64 || code.find_first_not_of(L"0123456789abcdef") != code.npos) {
@@ -417,7 +417,7 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         p->registered = !server.empty();
         p->password = p->registered && hasPassword();
         for (int id : {WR_PASSWORD, WR_REPEAT}) SendDlgItemMessageW(window, id, EM_SETLIMITTEXT, 65, 0);
-        p->text(WR_SERVER, p->registered ? server.c_str() : L"annuaire.weaccess.pro");
+        p->text(WR_SERVER, p->registered ? server.c_str() : L"directory.remote.weaccess.pro");
         p->text(WR_STATUS, p->registered ? L"Poste déjà inscrit sur ce profil Windows." : L"Vérifiez le serveur avant de saisir votre code.");
         SendDlgItemMessageW(window, WR_SERVER, EM_SETLIMITTEXT, 260, 0);
         SendDlgItemMessageW(window, WR_CODE, EM_SETLIMITTEXT, 96, 0);
