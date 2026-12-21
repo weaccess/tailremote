@@ -589,14 +589,6 @@ void paint() {
         }
         rt->PopAxisAlignedClip();
 
-        // Fixed header centered segmented tab track
-        {
-            constexpr float kSegW = 266.0f, kSegH = 26.0f;
-            float segX = float((width - int(kSegW)) / 2);
-            fillRoundRect(pxf(segX), pxf(11.0f), pxf(kSegW), pxf(kSegH), pxf(8.0f), segTrack, line,
-                          highContrast ? 1.0f : darkMode ? 0.35f : 0.0f, 1.0f);
-        }
-
         // Fixed footer divider
         {
             auto dbr = makeBrush(line);
@@ -604,9 +596,7 @@ void paint() {
             rt->DrawLine(D2D1::Point2F(0.0f, fy), D2D1::Point2F(pxf(float(width)), fy), dbr.Get(), 1.0f);
         }
 
-        fillRoundRect(pxf(float((width - 266) / 2 + 2) + 88 * tabAnim), pxf(13), pxf(86), pxf(22), pxf(6),
-                      segSelected, line, highContrast ? 1.f : darkMode ? .85f : .45f);
-        for (int id : {StatusLabel, TabTailscale, TabDirect, TabWeRemote, WinMinBtn, WinCloseBtn, FooterVersion, RemoteUnlock, Login})
+        for (int id : {StatusLabel, TabWeRemote, WinMinBtn, WinCloseBtn, FooterVersion})
             drawControl(id);
         if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {
             discardPanelTarget();

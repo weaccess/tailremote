@@ -91,6 +91,13 @@ struct Dialog {
     }
 
     void dismiss() {
+        // Closing the window is not a withdrawal. The tray retains a visible
+        // sharing indicator and the local Stop command while the panel is hidden.
+        if (accepted && control && !stop && !closing) {
+            tray(true);
+            ShowWindow(owner, inTray ? SW_HIDE : SW_SHOWMINNOACTIVE);
+            return;
+        }
         stop = true;
         if (!online && !(worker.joinable() && action == Action::Available)) {
             close();
@@ -200,12 +207,12 @@ struct Dialog {
         if (configure) {
             text(WR_ORG, (L"Annuaire · " + field(window, WR_SERVER)).c_str());
             text(WR_MESSAGE, password ?
-                L"Accès par mot de passe activé. Remplacez-le ou supprimez-le pour exiger un code à chaque connexion." :
+                L"Mot de passe enregistré. Activez la disponibilité pour la rétablir aussi à la prochaine ouverture de TailRemote." :
                 L"Facultatif · Autoriser la prise en main sans confirmation locale. Utilisez 14 à 64 caractères ASCII, chiffres et lettres.");
             text(WR_SAVE, password ? L"Remplacer" : L"Autoriser l’accès");
         } else if (waiting) {
             text(WR_MESSAGE, password ?
-                L"Accès par mot de passe activé. Désactivez la disponibilité pour modifier cette autorisation." :
+                L"Mot de passe actif. Disponibilité rétablie à la prochaine ouverture. Désactivez-la ici pour suspendre cet accès." :
                 L"Chaque prise en main nécessite votre accord et un code unique.");
         }
         panel_ui::render(true);
@@ -309,6 +316,7 @@ struct Dialog {
             resetRequest();
             text(WR_STATUS, status == 404 ? L"Mettez à jour le contrôleur WeRemote." : L"Identité refusée, expirée ou révoquée.");
         } else if (status == 204 && !result.organization.empty()) {
+            if (!online && password && !closing) rememberAvailability(true);
             connected = online = true;
             text(WR_ORG, (L"Organisation : " + result.organization).c_str());
             text(WR_STATUS, L"En ligne · disponible pour les demandes.");
@@ -415,15 +423,10 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         SendDlgItemMessageW(window, WR_CODE, EM_SETLIMITTEXT, 96, 0);
         SendDlgItemMessageW(window, WR_PIN, EM_SETLIMITTEXT, 6, 0);
         p->render();
+        if (p->password && resumeAvailability()) p->start(Action::Available);
         return FALSE;
     }
     if (!p) return FALSE;
-    if (p->taskbar && msg == p->taskbar && p->inTray) {
-        p->inTray = false;
-        p->tray(true);
-        if (!p->inTray) p->restore();
-        return TRUE;
-    }
     switch (msg) {
     case WM_DESTROY:
         p->tray(false);
@@ -517,13 +520,22 @@ void place(bool visible, int width) {
                  SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
+bool restoreTray(UINT message) {
+    if (!page.taskbar || message != page.taskbar || !page.inTray || !page.window) return false;
+    page.inTray = false;
+    page.tray(true);
+    if (!page.inTray) page.restore();
+    return true;
+}
 bool enabled() { return page.online; }
 bool ready() { return page.online && page.connected; }
 bool locked() { return !page.request.empty(); }
 bool sharing() { return page.accepted && page.control && !page.stop; }
 bool canToggle() { return page.window && page.registered && !page.worker.joinable() && !page.closing; }
 void toggle() {
-    if (canToggle()) page.start(page.online ? Action::Stop : Action::Available);
+    if (!canToggle()) return;
+    if (page.online) rememberAvailability(false);
+    page.start(page.online ? Action::Stop : Action::Available);
 }
 bool dismissPanel() {
     if (!page.window || (!page.online && !page.worker.joinable())) return false;

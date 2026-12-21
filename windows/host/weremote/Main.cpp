@@ -1,0 +1,21 @@
+// The WeRemote build has a single interactive process. Keep upstream's host,
+// tray, local API and discovery out of the launch path, including --tray
+// shortcuts left by an earlier release.
+#include "cli/Cli.h"
+#include <windows.h>
+#include <string_view>
+
+namespace tv {
+int runPanel(HINSTANCE instance, std::wstring_view cmdLine, int show);
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const auto args = tv::commandLineArgs();
+    if (args.size() > 1) {
+        const auto& cmd = args[1];
+        if (cmd == "weremote") return tv::runCli(args, true);
+        if (cmd != "--weremote" && cmd != "--panel" && cmd != "--tray") return 2;
+    }
+    return tv::runPanel(instance, L"--weremote", show == SW_HIDE ? SW_SHOWNORMAL : show);
+}

@@ -11,6 +11,7 @@ bool sharing();
 bool canToggle();
 void toggle();
 bool dismissPanel();
+bool restoreTray(UINT message);
 bool handleKey(MSG& msg);
 void unmount();
 }

@@ -5,7 +5,7 @@ namespace panel_ui {
 Snapshot model{};
 HWND mainWindow = nullptr;
 HWND hotButton = nullptr;
-ShareTab shareTab = ShareTab::Tailscale;
+ShareTab shareTab = ShareTab::WeRemote;
 std::vector<Control> controls(FirstPeer);
 int hovered = 0, pressedControl = 0, focused = 0;
 int pressedPeerRelay = -1;
@@ -123,7 +123,7 @@ static LRESULT onCreate(HWND w) {
     dpi = GetDpiForWindow(w);
     ensureD2D();
     colors();
-    shareTab = openWeRemote ? ShareTab::WeRemote : loadShareTab();
+    shareTab = ShareTab::WeRemote;
     currentCardH = (shareTab == ShareTab::Tailscale) ? 120.0f : 72.0f;
     targetCardH = currentCardH;
     toggleAnim = model.directEnabled ? 1.0f : 0.0f;
@@ -144,14 +144,8 @@ static LRESULT onCreate(HWND w) {
     hasFetched = false;
     fonts();
     tv::weremote::mount(w);
-    model.remoteUnlock = serviceInstalled();
     render(true);
-    SetTimer(w, 1, 2000, nullptr);
-    SetTimer(w, 3, 8000, nullptr);
-    SetTimer(w, 5, (startupManualCheck || startupSilentCheck || startupShowVddGuide) ? 600 : 5000, nullptr);
-    SetTimer(w, 6, 24u * 60u * 60u * 1000u, nullptr);
-    refresh();
-    beginDiscovery();
+    // Availability is driven by the authenticated directory heartbeat.
     return 0;
 }
 
@@ -240,6 +234,8 @@ static LRESULT onHitTest(HWND w, WPARAM a, LPARAM b) {
 }
 
 LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
+    // Explorer broadcasts TaskbarCreated to top-level windows only.
+    if (tv::weremote::restoreTray(msg)) return 0;
     switch (msg) {
     case WM_CREATE:
         return onCreate(w);
@@ -556,8 +552,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
             continue;
         }
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_F5) {
-            refresh();
-            beginDiscovery();
+            render(true);
             continue;
         }
         if (!(portWindow && IsDialogMessageW(portWindow, &msg)) &&

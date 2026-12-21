@@ -64,6 +64,7 @@ std::wstring grantId() {
 }
 
 bool forget() {
+    rememberAvailability(false);
     RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"Grant");
     HCRYPTPROV handle{};
     if (!CryptAcquireContextW(&handle, container, MS_ENH_RSA_AES_PROV_W,
@@ -281,6 +282,22 @@ Result enroll(const std::string& address, const std::string& code) {
     return {status};
 }
 
+// Only resume a grant which the user explicitly made available on this
+// profile. Changing the password or disabling the switch cancels this choice.
+bool resumeAvailability() {
+    wchar_t value[33]{};
+    DWORD size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, profile, L"AvailableGrant", RRF_RT_REG_SZ,
+                        nullptr, value, &size) == ERROR_SUCCESS && value[0] && grantId() == value;
+}
+
+void rememberAvailability(bool enabled) {
+    const auto grant = enabled ? grantId() : std::wstring{};
+    if (grant.empty()) RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"AvailableGrant");
+    else RegSetKeyValueW(HKEY_CURRENT_USER, profile, L"AvailableGrant", REG_SZ,
+                         grant.c_str(), static_cast<DWORD>((grant.size() + 1) * sizeof(wchar_t)));
+}
+
 bool hasPassword() { return !grantId().empty(); }
 
 Result respond(Action action, const std::wstring& request, const std::wstring& pin) {
@@ -290,6 +307,7 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
     const wchar_t* path = L"/v1/availability";
     std::wstring headers = L"X-WeRemote-Capability: control-v2\r\n";
     if (action == Action::Password) {
+        rememberAvailability(false);
         // Forget the previous local opt-in even when the network is down.
         auto deleted = RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"Grant");
         if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND) return {500};

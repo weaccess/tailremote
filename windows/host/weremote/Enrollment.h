@@ -13,6 +13,8 @@ struct Result {
 };
 std::wstring controller();
 bool hasPassword();
+bool resumeAvailability();
+void rememberAvailability(bool enabled);
 Result enroll(const std::string& address, const std::string& code);
 Result respond(Action action, const std::wstring& request = {}, const std::wstring& pin = {});
 }

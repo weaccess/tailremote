@@ -189,17 +189,15 @@ void layout() {
     height = std::max(380, MulDiv(r.bottom, 9600, dpi * textScale));
     scrollY = std::clamp(scrollY, 0, maxContentScroll());
 
-    // Fixed header: Left status | Center segmented Tailscale/LAN tabs | Right minimize & close
-    constexpr int kSegW = 266, kSegH = 26;
+    // Fixed header: Left status | WeRemote | Right minimize & close
+    constexpr int kSegW = 100;
     constexpr int statusX = 16;
     int segX = (width - kSegW) / 2;
     float stateTw = measureTextWidth(controls[StatusLabel].text, fmtSemiBold.Get()) / (float(dpi * textScale) / 9600.0f);
     int maxStateW = std::max(68, segX - statusX - 10);
     int statePillW = std::clamp(int(std::ceil(stateTw)) + 34, 68, std::min(compact() ? 104 : 124, maxStateW));
     put(StatusLabel, statusX, 12, statePillW, 25);
-    put(TabTailscale, segX + 2, 13, 86, kSegH - 4);
-    put(TabDirect, segX + 90, 13, 86, kSegH - 4);
-    put(TabWeRemote, segX + 178, 13, 86, kSegH - 4);
+    put(TabWeRemote, segX, 13, kSegW, 22);
     put(WinMinBtn, width - 82, 8, 36, 32);
     put(WinCloseBtn, width - 44, 8, 36, 32);
 
@@ -402,6 +400,8 @@ void render(bool forceLayout) {
         needLayout = true;
     }
 
+    for (int id : {TabTailscale, TabDirect, RemoteUnlock, Login}) showIfChanged(id, false);
+    enableIfChanged(FooterVersion, false); // Upstream updates would replace this edition.
     const bool showTs = (shareTab == ShareTab::Tailscale);
     const bool httpsReq = isTailscaleHttpsRequired();
     const bool tsUnexpected = isTailscaleUnexpectedError();
@@ -497,15 +497,10 @@ void render(bool forceLayout) {
     c.tsActive = tsActive;
     c.dirActive = dirActive;
 
-    const bool online = tsActive || dirActive;
     const std::wstring nextState = tv::weremote::sharing() ? L"Partage"
-                                   : tv::weremote::ready() ? L"Prêt"
-                                   : !hasFetched         ? T(tv::i18n::Key::StatusStarting)
-                                   : !online           ? T(tv::i18n::Key::StatusOffline)
-                                   : !model.displays   ? T(tv::i18n::Key::StatusNoDisplay)
-                                   : model.connections ? tv::i18n::format(T(tv::i18n::Key::StatusConnectedFmt), L"{n}",
-                                                                          std::to_wstring(model.connections))
-                                                       : T(tv::i18n::Key::StatusReady);
+                                  : tv::weremote::ready() ? L"Prêt"
+                                  : tv::weremote::enabled() ? L"Connexion…"
+                                  : L"Hors ligne";
     if (controls[StatusLabel].text != nextState) {
         set(StatusLabel, nextState);
         needLayout = true;
@@ -566,7 +561,7 @@ void render(bool forceLayout) {
     }
     if (!c.initialized || footerTip != c.footerTooltip) {
         c.footerTooltip = footerTip;
-        updateTooltipText(FooterVersion, footerTip);
+        updateTooltipText(FooterVersion, L"TailRemote · Édition WeRemote");
     }
 
     enableIfChanged(Login, model.reachable && !settingsBusy);

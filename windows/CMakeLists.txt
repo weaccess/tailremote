@@ -156,7 +156,7 @@ add_library(host STATIC
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
 
 add_executable(TailRemote WIN32
-  host/Main.cpp
+  host/weremote/Main.cpp
   Packaging/Icon.rc
   panel/WeRemoteDialog.cpp
   panel/WeRemoteDialog.rc
