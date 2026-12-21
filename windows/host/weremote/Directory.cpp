@@ -1,4 +1,4 @@
-// WeRemote directory only. No desktop, local HTTP listener or control channel.
+#include "Control.h"
 #include "Directory.h"
 #include "Enrollment.h"
 #include <windows.h>
@@ -152,6 +152,7 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
         };
         result->organization = header(L"X-WeRemote-Organization");
         result->request = header(L"X-WeRemote-Request");
+        result->control = header(L"X-WeRemote-Mode") == L"control";
         result->state = header(L"X-WeRemote-State");
     }
     return status;
@@ -206,6 +207,34 @@ bool readCode(std::string& code) {
 }
 } // namespace
 
+void controlSocket(HINTERNET ws, std::atomic_bool& stop);
+
+void runControl(const std::wstring& id, std::atomic_bool& stop) {
+    Endpoint dest;
+    Cert cert(nullptr, CertFreeCertificateContext);
+    if (id.size() != 32 || id.find_first_not_of(L"0123456789abcdef") != id.npos ||
+        !load(dest, cert) || stop) return;
+    Http session(WinHttpOpen(L"TailRemote/WeRemote", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                             nullptr, nullptr, 0), WinHttpCloseHandle);
+    if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 5000)) return;
+    Http conn(WinHttpConnect(session.get(), dest.host.c_str(), dest.port, 0), WinHttpCloseHandle);
+    if (!conn) return;
+    auto path = L"/v1/control/" + id;
+    Http req(WinHttpOpenRequest(conn.get(), L"GET", path.c_str(), nullptr, nullptr,
+                               nullptr, WINHTTP_FLAG_SECURE), WinHttpCloseHandle);
+    DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+    if (!req || !WinHttpSetOption(req.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof disabled) ||
+        !WinHttpSetOption(req.get(), WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
+                          const_cast<CERT_CONTEXT*>(cert.get()), sizeof(CERT_CONTEXT)) ||
+        !WinHttpSetOption(req.get(), WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0) || stop ||
+        !WinHttpSendRequest(req.get(), nullptr, 0, nullptr, 0, 0, 0) ||
+        !WinHttpReceiveResponse(req.get(), nullptr) || stop) return;
+    HINTERNET ws = WinHttpWebSocketCompleteUpgrade(req.get(), 0);
+    if (!ws) return;
+    req.reset();
+    controlSocket(ws, stop);
+}
+
 std::wstring controller() {
     Cert cert(nullptr, CertFreeCertificateContext);
     Endpoint dest;
@@ -233,12 +262,12 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
     Endpoint dest;
     if (!load(dest, cert)) return {401};
     const wchar_t* path = L"/v1/availability";
-    std::wstring headers;
+    std::wstring headers = L"X-WeRemote-Capability: control-v1\r\n";
     if (action == Action::Stop) path = L"/v1/unavailable";
     else if (action == Action::Approve || action == Action::Decline) {
         if (request.size() != 32 || request.find_first_not_of(L"0123456789abcdef") != request.npos)
             return {400};
-        headers = L"X-WeRemote-Request: " + request + L"\r\n";
+        headers += L"X-WeRemote-Request: " + request + L"\r\n";
         path = L"/v1/decline";
         if (action == Action::Approve) {
             if (pin.size() != 6 || pin.find_first_not_of(L"0123456789") != pin.npos) return {400};

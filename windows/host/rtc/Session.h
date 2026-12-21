@@ -48,6 +48,7 @@ public:
     Session(Rtc&, Display, int fps, int maxBitrate, bool showCursor = false,
             Input::InputSink inputSink = nullptr, void* inputSinkCtx = nullptr);
     ~Session();
+    void restrictToInteractiveInput() { interactiveOnly_ = true; }
     bool valid() const { return transport_ != nullptr; }
 
     bool updateStream(std::optional<int> fps, std::optional<int> maxBitrate,
@@ -82,6 +83,7 @@ private:
     void syncAudioLocked(bool wantAudio);
 
     Rtc& rtc_;
+    bool interactiveOnly_ = false;
     Display display_;
     Input input_;
     tailrtc_t* transport_ = nullptr;

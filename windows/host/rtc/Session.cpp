@@ -177,6 +177,7 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
         }
         return;
     }
+    if (self->interactiveOnly_) return; // WeRemote uses only the native binary keyboard/mouse protocol.
     std::string_view msg(reinterpret_cast<const char*>(data), len);
     if (msg.find("\"sas\"") != std::string_view::npos) {
         if (auto doc = JsonDoc::parse(msg); doc && doc["type"].str() == "sas") {

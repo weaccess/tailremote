@@ -8,6 +8,7 @@ struct Result {
     std::wstring organization;
     std::wstring request;
     std::wstring state;
+    bool control = false;
 };
 std::wstring controller();
 Result enroll(const std::string& address, const std::string& code);

@@ -2,6 +2,7 @@
 #include "WeRemoteDialog.h"
 #include "WeRemoteIds.h"
 #include "weremote/Enrollment.h"
+#include "weremote/Control.h"
 #include <thread>
 
 namespace tv::weremote {
@@ -24,7 +25,27 @@ struct Dialog {
     HWND window{};
     bool registered{}, online{}, closing{}, accepted{};
     std::wstring request;
-    std::thread worker;
+    std::thread worker, sharing;
+    std::atomic_bool stop{true};
+    bool control{};
+
+    void endControl() {
+        stop = true;
+        if (sharing.joinable()) {
+            SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            sharing.join();
+        }
+    }
+
+    void beginControl() {
+        restore();
+        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        stop = false;
+        sharing = std::thread([this, id = request] {
+            runControl(id, stop);
+            stop = true;
+        });
+    }
     Action action{};
     Result result;
     NOTIFYICONDATAW icon{};
@@ -43,6 +64,7 @@ struct Dialog {
     }
 
     void dismiss() {
+        stop = true;
         if (!online && !(worker.joinable() && action == Action::Available)) {
             close();
             return;
@@ -112,10 +134,12 @@ struct Dialog {
     void enable(int id, bool on) { EnableWindow(GetDlgItem(window, id), on); }
 
     void resetRequest() {
+        endControl();
+        control = false;
         request.clear();
         accepted = false;
         text(WR_PIN, L"");
-        text(WR_MESSAGE, L"Test de consentement uniquement. Aucun écran ni contrôle à distance.");
+        text(WR_MESSAGE, L"Aucune session en cours. Chaque demande nécessite votre autorisation.");
     }
 
     void render() {
@@ -137,12 +161,14 @@ struct Dialog {
         visible(WR_DECLINE, pending || accepted);
         text(WR_DECLINE, accepted ? L"Retirer" : L"Refuser");
         enable(WR_ALLOW, idle && pending && GetWindowTextLengthW(GetDlgItem(window, WR_PIN)) == 6);
-        enable(WR_DECLINE, idle);
+        enable(WR_DECLINE, idle || (accepted && control));
+        text(WR_ALLOW, control ? L"Partager" : L"Autoriser");
     }
 
     void start(Action next) {
         if (worker.joinable()) return;
         KillTimer(window, heartbeat);
+        if (next == Action::Stop || next == Action::Decline) stop = true;
         action = next;
         auto pin = field(window, WR_PIN);
         auto address = field(window, WR_SERVER);
@@ -173,6 +199,7 @@ struct Dialog {
     }
 
     void close() {
+        stop = true;
         closing = true;
         KillTimer(window, heartbeat);
         if (worker.joinable()) { text(WR_STATUS, L"Fermeture en cours…"); return; }
@@ -202,18 +229,29 @@ struct Dialog {
         } else if (status == 204 && !result.organization.empty()) {
             online = true;
             text(WR_ORG, (L"Organisation : " + result.organization).c_str());
-            text(WR_STATUS, L"En ligne · disponible pour les demandes de test.");
+            text(WR_STATUS, L"En ligne · disponible pour les demandes.");
             if (request != result.request) {
                 resetRequest();
                 if (!result.request.empty() && !closing) { restore(); FlashWindow(window, TRUE); }
             }
+            // A heartbeat, a changed request or an old test approval can
+            // never start a desktop session. Only the local click can.
+            bool explicitGrant = action == Action::Approve && control && result.control &&
+                request == result.request && !closing && !dismissAfter;
             request = result.request;
+            control = result.control;
             accepted = !request.empty() && result.state == L"approved";
             if (accepted) {
                 text(WR_PIN, L"");
-                text(WR_MESSAGE, L"Accord temporaire donné. Aucun écran partagé. Cliquez sur Retirer pour mettre fin au test.");
+                if (control) {
+                    if (explicitGrant) beginControl();
+                    text(WR_MESSAGE, stop ? L"Partage terminé ou interrompu. Retirez l’accord avant de réessayer." :
+                        L"PARTAGE AUTORISÉ · Écran, clavier et souris pendant 60 s au maximum. Cliquez sur Retirer pour arrêter.");
+                } else text(WR_MESSAGE, L"Accord temporaire donné. Aucun écran partagé. Cliquez sur Retirer pour mettre fin au test.");
             } else if (!request.empty()) {
-                text(WR_MESSAGE, L"Demande de test de votre administrateur. Confirmez son identité et demandez-lui le code à six chiffres. Aucun partage d’écran.");
+                text(WR_MESSAGE, control ?
+                    L"Prise en main pendant 60 s. L’administrateur verra votre écran et contrôlera clavier et souris. Vérifiez son identité et le code." :
+                    L"Demande de test de votre administrateur. Confirmez son identité et demandez-lui le code à six chiffres. Aucun partage d’écran.");
             } else {
                 resetRequest();
             }
@@ -299,9 +337,20 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == heartbeat && p->online && !p->closing) p->start(Action::Available);
         return TRUE;
+    case WM_SYSCOMMAND:
+        if ((w & 0xfff0) == SC_MINIMIZE && p->control && !p->request.empty()) {
+            p->dismiss();
+            return TRUE;
+        }
+        return FALSE;
     case WM_CLOSE: p->dismiss(); return TRUE;
     case completed: p->finish(); return TRUE;
     case WM_COMMAND:
+        if (LOWORD(w) == WR_DECLINE && p->accepted && p->control && p->worker.joinable()) {
+            p->stop = true;
+            p->dismissAfter = true;
+            return TRUE;
+        }
         if (LOWORD(w) == WR_QUIT) { p->close(); return TRUE; }
         if (LOWORD(w) == IDCANCEL) { p->dismiss(); return TRUE; }
         if (LOWORD(w) == WR_PIN && HIWORD(w) == EN_CHANGE) {
@@ -340,6 +389,7 @@ int showDialog(HWND owner) {
     Dialog state;
     auto rc = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(WR_DIALOG), owner,
                               dialogProc, reinterpret_cast<LPARAM>(&state));
+    state.endControl();
     if (state.worker.joinable()) state.worker.join();
     CloseHandle(single);
     return rc == -1 ? 1 : 0;
