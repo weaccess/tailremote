@@ -15,6 +15,7 @@ BEGIN
     LTEXT "", WR_ORG, 20, 49, 285, 14, SS_NOPREFIX
     PUSHBUTTON "Inscrire ce poste", WR_ENROLL, 20, 70, 105, 20, BS_OWNERDRAW
     PUSHBUTTON "Me rendre disponible", WR_ONLINE, 20, 70, 121, 20, BS_OWNERDRAW
+    PUSHBUTTON "Test vidéo local", WR_VIDEO, 189, 70, 116, 20, BS_OWNERDRAW
     LTEXT "", WR_STATUS, 20, 94, 285, 17, SS_NOPREFIX
     LTEXT "Autorisation temporaire", WR_SECTION, 20, 122, 285, 13
     LTEXT "Test de consentement uniquement. Aucun écran ni contrôle à distance.", WR_MESSAGE, 20, 137, 285, 23, SS_NOPREFIX

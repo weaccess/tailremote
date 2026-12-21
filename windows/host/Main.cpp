@@ -292,6 +292,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
                 LocalFree(wargv);
                 return installer::runInstaller(instance, show);
             }
+            if (wargc == 2 && std::wstring_view(wargv[1]) == L"--weremote-video-test") {
+                LocalFree(wargv);
+                return tv::weremote::videoTest();
+            }
             if (wargc == 2 && std::wstring_view(wargv[1]) == L"--weremote") {
                 LocalFree(wargv);
                 return tv::weremote::showDialog(nullptr);

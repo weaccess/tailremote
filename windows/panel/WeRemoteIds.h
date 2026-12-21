@@ -15,3 +15,4 @@
 #define WR_HINT 6114
 #define WR_TITLE 6115
 #define WR_SECTION 6116
+#define WR_VIDEO 6117

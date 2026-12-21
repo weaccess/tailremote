@@ -310,6 +310,14 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         }
         if (HIWORD(w) != BN_CLICKED || p->closing || p->worker.joinable()) return FALSE;
         switch (LOWORD(w)) {
+        case WR_VIDEO: {
+            wchar_t exe[32768]{};
+            DWORD length = GetModuleFileNameW(nullptr, exe, ARRAYSIZE(exe));
+            if (!length || length >= ARRAYSIZE(exe) ||
+                reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", exe, L"--weremote-video-test", nullptr, SW_SHOWNORMAL)) <= 32)
+                p->text(WR_STATUS, L"Impossible de lancer le test vidéo.");
+            return TRUE;
+        }
         case WR_ENROLL: if (!p->registered) p->start(Action::Enroll); return TRUE;
         case WR_ONLINE: if (p->registered) p->start(p->online ? Action::Stop : Action::Available); return TRUE;
         case WR_ALLOW: if (!p->request.empty() && !p->accepted) p->start(Action::Approve); return TRUE;
