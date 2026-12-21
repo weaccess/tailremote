@@ -5,7 +5,6 @@
 #include <winhttp.h>
 #include <charconv>
 #include <cstdio>
-#include <cstring>
 #include <memory>
 #include <string_view>
 
@@ -147,17 +146,52 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code) {
     return status;
 }
 
-std::string readCode() {
-    std::fputs("Code WeRemote (usage unique) : ", stderr);
-    auto in = GetStdHandle(STD_INPUT_HANDLE);
-    DWORD mode{};
-    bool console = GetConsoleMode(in, &mode) != 0;
-    if (console && !SetConsoleMode(in, mode & ~ENABLE_ECHO_INPUT)) return {};
-    char buf[80]{};
-    auto line = std::fgets(buf, sizeof(buf), stdin);
-    if (console) SetConsoleMode(in, mode);
-    std::fputs("\n", stderr);
-    return line ? std::string(buf, std::strcspn(buf, "\r\n")) : std::string{};
+// TailRemote.exe is a GUI process. Attaching the parent console doesn't
+// rebind the C runtime's stdin. Keep actual file/pipe redirection separate.
+bool readCode(std::string& code) {
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    const DWORD type = GetFileType(input);
+    if (type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK) {
+        while (code.size() < 96) {
+            char ch{};
+            DWORD n{};
+            if (!ReadFile(input, &ch, 1, &n, nullptr)) {
+                if (GetLastError() == ERROR_BROKEN_PIPE) break;
+                return false;
+            }
+            if (!n || ch == '\r' || ch == '\n') break;
+            code.push_back(ch);
+        }
+    } else {
+        // Output redirection may have skipped the normal console attachment.
+        if (!GetConsoleCP()) AttachConsole(ATTACH_PARENT_PROCESS);
+        HANDLE console = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (console == INVALID_HANDLE_VALUE) return false;
+        DWORD mode{};
+        if (!GetConsoleMode(console, &mode) ||
+            !SetConsoleMode(console, (mode | ENABLE_LINE_INPUT) & ~ENABLE_ECHO_INPUT)) {
+            CloseHandle(console);
+            return false;
+        }
+        std::fputs("Code WeRemote (usage unique, saisie masquée) : ", stderr);
+        std::fflush(stderr);
+        wchar_t buf[96]{};
+        DWORD n{};
+        const BOOL ok = ReadConsoleW(console, buf, ARRAYSIZE(buf), &n, nullptr);
+        SetConsoleMode(console, mode);
+        CloseHandle(console);
+        std::fputs("\n", stderr);
+        if (!ok || !n) return false;
+        for (DWORD i = 0; i < n && buf[i] != L'\r' && buf[i] != L'\n'; ++i)
+            code.push_back(buf[i] < 128 ? char(buf[i]) : '?');
+        SecureZeroMemory(buf, sizeof(buf));
+    }
+    if (code.size() < 96) {
+        code.erase(0, code.find_first_not_of(" \t"));
+        if (!code.empty()) code.erase(code.find_last_not_of(" \t") + 1);
+    }
+    return !code.empty();
 }
 } // namespace
 
@@ -172,7 +206,8 @@ int directory(const std::vector<std::string>& args) {
     if (args.size() == 4 && args[2] == "enroll") {
         if (!dest.parse(args[3])) return error("Adresse attendue : serveur[:port].");
         std::fprintf(stderr, "Enregistrement de ce poste sur https://%s\n", args[3].c_str());
-        auto code = readCode();
+        std::string code;
+        if (!readCode(code)) return error("Aucun code reçu. Vérifiez la console ou l’entrée standard.");
         if (code.size() != 64 || code.find_first_not_of("0123456789abcdef") != code.npos)
             return error("Code incorrect.");
         if (!create(cert)) return error("Identité existante ou création impossible.");
