@@ -4,7 +4,7 @@
 #include "Control.h"
 #include "VideoProfile.h"
 #include "rtc/Session.h"
-#include "transfer/Transfer.h"
+#include "Clipboard.h"
 #include <deque>
 #include <algorithm>
 #include <objbase.h>
@@ -49,14 +49,19 @@ bool receive(HINTERNET ws, std::string& data, bool text) {
 // Do not run clipboard, audio or display operations on TailRTC's I/O thread.
 // The queue and the permission snapshot live for one approved session only.
 struct ViewerCommands {
-    static constexpr size_t maxText = 16384;
+    struct Command { std::string text; DWORD before; };
+    const bool allowClipboard;
+    explicit ViewerCommands(bool allowed) : allowClipboard(allowed) {}
     std::mutex mutex;
-    std::deque<std::string> pending;
+    std::deque<Command> pending;
 
     void enqueue(std::string_view msg) {
         if (msg.size() > maxText + 16 || msg.find('\0') != msg.npos) return;
         std::lock_guard lock(mutex);
-        if (pending.size() < 8) pending.emplace_back(msg);
+        // Observe the sequence before the following ordered Ctrl+C key event.
+        if (pending.size() < 8) pending.push_back({std::string(msg),
+            allowClipboard && msg == "wr:copy" ? GetClipboardSequenceNumber() : DWORD{}});
+
     }
 
     void run(Session& session, const std::vector<Display>& screens, Permissions allow,
@@ -72,16 +77,18 @@ struct ViewerCommands {
                         + (screen.id == current ? "*" : "");
             }
             session.sendMessage(list);
+            if (allowClipboard) session.sendMessage("wr:shortcuts");
         };
         while (!stop && !token.stop_requested()) {
-            std::string msg;
+            Command item{};
             {
                 std::lock_guard lock(mutex);
                 if (!pending.empty()) {
-                    msg = std::move(pending.front());
+                    item = std::move(pending.front());
                     pending.pop_front();
                 }
             }
+            const auto& msg = item.text;
             if (msg.empty()) { Sleep(20); continue; }
             if (msg == "wr:list") {
                 info();
@@ -98,22 +105,10 @@ struct ViewerCommands {
             } else if (allow.audio && (msg == "wr:audio:1" || msg == "wr:audio:0")) {
                 bool enabled = msg.back() == '1';
                 session.sendMessage(session.setViewerAudio(enabled) ? msg : "wr:error:audio");
-            } else if (allow.clipboard && (msg == "wr:read" || msg.starts_with("wr:write:"))) {
+            } else if (allowClipboard && (msg == "wr:copy" || msg == "wr:read" || msg.starts_with("wr:write:"))) {
                 if (!clipboard) clipboard = std::make_unique<Transfer>();
-                if (stop) break;
-                if (msg == "wr:read") {
-                    auto value = clipboard->clipboardText();
-                    if (value.empty() || value.size() > maxText)
-                        session.sendMessage("wr:error:read");
-                    else session.sendMessage("wr:text:" + value);
-                } else {
-                    auto value = msg.substr(9);
-                    bool ok = !value.empty() && value.size() <= maxText &&
-                        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
-                                            static_cast<int>(value.size()), nullptr, 0) > 0 &&
-                        clipboard->setClipboardText(value);
-                    session.sendMessage(ok ? "wr:written" : "wr:error:write");
-                }
+                auto reply = transferText(*clipboard, msg, item.before, stop);
+                if (!reply.empty() && !stop) session.sendMessage(reply);
             }
         }
         clipboard.reset();
@@ -132,7 +127,7 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     if (primary == screens.end() || stop) return;
     Rtc rtc;
     const auto profile = takeVideoProfile(offer);
-    ViewerCommands tools;
+    ViewerCommands tools(permissions.clipboard);
     Session session(rtc, *primary, 30, profile.bitrate, true);
     session.restrictToInteractiveInput([&](std::string_view msg) { tools.enqueue(msg); });
     if (!session.valid() || !session.answer(offer, "127.0.0.1", false, answer, err, "auto",

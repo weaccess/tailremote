@@ -332,7 +332,10 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         }
         break;
     case WM_SIZE:
-        if (a == SIZE_MINIMIZED && tv::weremote::locked()) tv::weremote::dismissPanel();
+        // Do not hide an unanswered request. An established session stays
+        // visible in the taskbar and can still be stopped from the tray.
+        if (a == SIZE_MINIMIZED && tv::weremote::locked() && !tv::weremote::sharing())
+            tv::weremote::dismissPanel();
         if (a != SIZE_MINIMIZED && LOWORD(b) > 0 && HIWORD(b) > 0) {
             if (theme.hwndRT && FAILED(theme.hwndRT->Resize(D2D1::SizeU(LOWORD(b), HIWORD(b)))))
                 discardPanelTarget();

@@ -46,11 +46,19 @@ struct Dialog {
         passcode.clear();
     }
 
+    void indicate(bool active) {
+        SetWindowTextW(owner, active ? L"TailRemote · Partage WeRemote en cours" : L"TailRemote");
+        wcscpy_s(icon.szTip, active ? L"WeRemote · Partage en cours · Clic droit pour arrêter" :
+                                      L"WeRemote · Disponibilité activée");
+        if (inTray) Shell_NotifyIconW(NIM_MODIFY, &icon);
+    }
+
     void endControl() {
         stop = true;
         if (sharing.joinable()) {
             SetWindowPos(owner, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             sharing.join();
+            indicate(false);
         }
     }
 
@@ -58,6 +66,7 @@ struct Dialog {
         restore();
         SetWindowPos(owner, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
         stop = false;
+        indicate(true);
         sharing = std::thread([this, id = request, permissions = granted] {
             runControl(id, stop, permissions);
             stop = true;
@@ -100,6 +109,7 @@ struct Dialog {
         HMENU popup = CreatePopupMenu();
         if (!popup) return;
         AppendMenuW(popup, MF_STRING, 1, L"Ouvrir WeRemote");
+        if (accepted && control) AppendMenuW(popup, MF_STRING, 3, L"Arrêter le partage");
         AppendMenuW(popup, MF_STRING, 2, L"Arrêter et quitter WeRemote");
         POINT pt{};
         GetCursorPos(&pt);
@@ -108,6 +118,7 @@ struct Dialog {
         DestroyMenu(popup);
         if (cmd == 1) restore();
         if (cmd == 2) close();
+        if (cmd == 3 && accepted && control) SendMessageW(window, WM_COMMAND, WR_DECLINE, 0);
     }
 
     void colors() {
@@ -173,7 +184,9 @@ struct Dialog {
         visible(WR_ORG, registered);
         RECT pos{0, registered ? 17L : 68L, 286, registered ? 38L : 99L};
         MapDialogRect(window, &pos);
-        MoveWindow(GetDlgItem(window, WR_STATUS), pos.left, pos.top, pos.right, pos.bottom-pos.top, TRUE);
+        RECT bounds{};
+        GetClientRect(window, &bounds);
+        MoveWindow(GetDlgItem(window, WR_STATUS), 0, pos.top, bounds.right, pos.bottom-pos.top, TRUE);
         enable(WR_SERVER, !registered && idle);
         enable(WR_CODE, idle);
         enable(WR_ENROLL, idle);
@@ -363,6 +376,20 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         SetWindowLongPtrW(window, DWLP_USER, l);
         p->window = window;
         p->owner = GetParent(window);
+        // Keep the form aligned with the card at the current system DPI.
+        RECT bounds{};
+        GetClientRect(window, &bounds);
+        const int formWidth = panel_ui::px(panel_ui::kDefaultW - 48);
+        if (bounds.right > 0) {
+            for (HWND item = GetWindow(window, GW_CHILD); item; item = GetWindow(item, GW_HWNDNEXT)) {
+                RECT box{};
+                GetWindowRect(item, &box);
+                MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&box), 2);
+                MoveWindow(item, MulDiv(box.left, formWidth, bounds.right), box.top,
+                           MulDiv(box.right-box.left, formWidth, bounds.right), box.bottom-box.top, FALSE);
+            }
+            SetWindowPos(window, nullptr, 0, 0, formWidth, bounds.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         p->icon.cbSize = sizeof(p->icon);
         p->icon.hWnd = window;
         p->icon.uID = 1;
@@ -426,12 +453,6 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == heartbeat && p->online && !p->closing) p->start(Action::Available);
         return TRUE;
-    case WM_SYSCOMMAND:
-        if ((w & 0xfff0) == SC_MINIMIZE && p->control && !p->request.empty()) {
-            p->dismiss();
-            return TRUE;
-        }
-        return FALSE;
     case WM_CLOSE: p->dismiss(); return TRUE;
     case completed: p->finish(); return TRUE;
     case WM_COMMAND:

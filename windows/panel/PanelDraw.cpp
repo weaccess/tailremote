@@ -548,12 +548,11 @@ void paint() {
         }
 
         if (shareTab != ShareTab::WeRemote) {
-        // My Devices grouped inset card with true Gaussian soft shadow
-        drawNineSliceShadow(cardShadowBmp.Get(), pxf(20.0f), pxf(float(deviceTop())), pxf(float(width - 40)),
-                            pxf(float(devicesCardHeight())), px(14), std::max(4, px(7)), pxf(2.0f));
-        fillRoundRect(pxf(20.0f), pxf(float(deviceTop())), pxf(float(width - 40)),
-                      pxf(float(devicesCardHeight())), pxf(14.0f), card, line, borderAlpha);
-
+            // My Devices grouped inset card with true Gaussian soft shadow
+            drawNineSliceShadow(cardShadowBmp.Get(), pxf(20.0f), pxf(float(deviceTop())), pxf(float(width - 40)),
+                                pxf(float(devicesCardHeight())), px(14), std::max(4, px(7)), pxf(2.0f));
+            fillRoundRect(pxf(20.0f), pxf(float(deviceTop())), pxf(float(width - 40)),
+                          pxf(float(devicesCardHeight())), pxf(14.0f), card, line, borderAlpha);
         }
         drawControl(SectionLabel);
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -565,12 +564,15 @@ void paint() {
             drawControl(id);
         rt->PopAxisAlignedClip();
         if (shareTab != ShareTab::WeRemote) {
-        drawControl(PeersTitle);
-        drawControl(EmptyLabel);
-        for (int id = FirstPeer; id < int(controls.size()); ++id) drawControl(id);
+            drawControl(PeersTitle);
+            drawControl(EmptyLabel);
+            for (int id = FirstPeer; id < int(controls.size()); ++id) drawControl(id);
+        }
+        // The last card control leaves its own translation on the target.
+        // Header, footer and scrollbar are always in panel coordinates.
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         // Thin Direct2D overlay pill scrollbar on right edge when middle content overflows
-        int maxSc = maxContentScroll();
+        int maxSc = shareTab == ShareTab::WeRemote ? 0 : maxContentScroll();
         if (maxSc > 0) {
             float viewH = botY - topY;
             float totalH = pxf(float(totalContentHeight()));
@@ -584,7 +586,6 @@ void paint() {
             rt->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(barX, thumbTop, barX + barW, thumbTop + thumbH), barW * 0.5f, barW * 0.5f),
                 sbr.Get());
-        }
         }
         rt->PopAxisAlignedClip();
 

@@ -1,6 +1,7 @@
 #include "TailHTTP.h"
 #include "WinFs.h"
 #include "transfer/Transfer.h"
+#include "weremote/Clipboard.h"
 #include "transfer/TransferInternal.h"
 #include <cstdio>
 #include <cstring>
@@ -191,6 +192,23 @@ void testUploadFilenameStripsBidiControlsAndPreservesUnicode() {
 } // namespace
 
 int main() {
+    // Exercise the real Windows clipboard only on the disposable hosted CI runner.
+    wchar_t runner[32]{};
+    if (GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", runner, 32) &&
+        std::wstring_view(runner) == L"github-hosted") {
+        tv::Transfer clipboard;
+        std::atomic_bool stop{false};
+        using tv::weremote::transferText;
+        const std::string sample = "Essai · été 🔵\r\nDeuxième ligne";
+        auto before = GetClipboardSequenceNumber();
+        CHECK(transferText(clipboard, "wr:write:" + sample, 0, stop) == "wr:written");
+        CHECK(transferText(clipboard, "wr:read", 0, stop) == "wr:text:" + sample);
+        CHECK(transferText(clipboard, "wr:copy", before, stop) == "wr:copied:" + sample);
+        CHECK(transferText(clipboard, "wr:copy", GetClipboardSequenceNumber(), stop) == "wr:error:copy");
+        CHECK(transferText(clipboard, "wr:write:" + std::string(16385, 'x'), 0, stop) == "wr:error:write");
+        stop = true;
+        CHECK(transferText(clipboard, "wr:read", 0, stop).empty());
+    }
     testOpenDownloadValidAndResponseStream();
     testOpenDownloadRejectsMissingDirAndSymlink();
     testParseClipboardFileLines();
