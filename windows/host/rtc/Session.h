@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace tv {
 struct Rtc {
@@ -50,7 +51,7 @@ public:
     Session(Rtc&, Display, int fps, int maxBitrate, bool showCursor = false,
             Input::InputSink inputSink = nullptr, void* inputSinkCtx = nullptr);
     ~Session();
-    // Set before answer(). Restrict JSON input and forward only the
+    // Set before answer(). Limit binary input and forward only the
     // WeRemote viewer namespace to the session-local dispatcher.
     void restrictToInteractiveInput(std::function<void(std::string_view)> viewer) {
         viewer_ = std::move(viewer);
@@ -74,6 +75,8 @@ public:
     bool expired() const;
     void displayChanged();
     void sendMessage(const std::string& text);
+    void sendBinary(const uint8_t* data, size_t len);
+    void sendBinary(const std::vector<uint8_t>& data);
 
 private:
     friend struct SessionBitrateTestAccess;
