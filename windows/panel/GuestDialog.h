@@ -5,7 +5,6 @@
 struct GuestDialog {
     HWND window{};
     std::string address;
-    std::wstring organization;
     Result offer{}, response{};
     std::thread worker;
     std::atomic_bool stop{false};
@@ -34,20 +33,18 @@ struct GuestDialog {
         if (worker.joinable()) return;
         if (offer.request.empty()) { finish(); return; }
         worker = std::thread([this] {
-            guestRequest(address, organization, offer, true);
+            guestRequest(address, offer, true);
             PostMessageW(window, completed, 1, 0);
         });
     }
     void poll() {
         if (worker.joinable() || pending || closing || sharing) return;
         if (offer.request.empty()) {
-            organization = field(window, WR_ORG);
-            enable(WR_ORG, false);
             enable(WR_ALLOW, false);
             text(WR_STATUS, L"Création du code…");
         }
         worker = std::thread([this] {
-            response = guestRequest(address, organization, offer);
+            response = guestRequest(address, offer);
             PostMessageW(window, completed, 0, 0);
         });
     }
@@ -59,22 +56,20 @@ struct GuestDialog {
         if (first && response.status == 204) offer = std::move(response);
         if (closing) { withdraw(); return; }
         if (first && !offer.request.empty()) {
-            text(WR_ORG, offer.organization);
             text(WR_STATUS, L"Communiquez ce code à votre support de confiance uniquement. Valable 5 minutes. Rien n’est partagé avant votre accord.");
             text(WR_PASSCODE, offer.code.substr(0,3) + L"   " + offer.code.substr(3,3) + L"   " + offer.code.substr(6));
             text(WR_ALLOW, L"En attente du support…");
             SetTimer(window, heartbeat, 1600, nullptr);
         } else if (first) {
             text(WR_STATUS, response.status == 429 ? L"Trop de demandes. Réessayez plus tard." :
-                L"Assistance indisponible. Vérifiez le serveur et l’identifiant de votre organisation.");
-            enable(WR_ORG, true);
+                L"Assistance indisponible. Vérifiez le serveur et votre connexion.");
             enable(WR_ALLOW, true);
         } else if (response.status != 204 || (response.state != L"waiting" && response.state != L"pending")) {
             KillTimer(window, heartbeat);
             text(WR_PASSCODE, L"");
             text(WR_STATUS, L"Code expiré, demande annulée ou connexion perdue. Fermez puis relancez l’assistance.");
             text(IDCANCEL, L"Fermer");
-        } else if (response.state == L"pending" && !response.technician.empty() && response.organization == offer.organization) {
+        } else if (response.state == L"pending" && !response.technician.empty()) {
             KillTimer(window, heartbeat);
             pending = true;
             text(WR_PASSCODE, L"");
@@ -100,7 +95,7 @@ struct GuestDialog {
         SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
         worker = std::thread([this] {
             runGuest(address, offer.request, offer.grant, stop);
-            guestRequest(address, organization, offer, true);
+            guestRequest(address, offer, true);
             PostMessageW(window, completed, 1, 0);
         });
     }
@@ -111,11 +106,11 @@ struct GuestDialog {
             SetWindowLongPtrW(wnd, DWLP_USER, l);
             p->window = wnd;
             p->text(WR_TITLE, L"Serveur · " + std::wstring(p->address.begin(), p->address.end()));
-            SendDlgItemMessageW(wnd, WR_ORG, EM_SETLIMITTEXT, 63, 0);
             LOGFONTW spec{};
             GetObjectW(reinterpret_cast<HFONT>(SendMessageW(wnd, WM_GETFONT, 0, 0)), sizeof(spec), &spec);
             spec.lfHeight = spec.lfHeight * 3 / 2;
             spec.lfWeight = FW_BOLD;
+            p->poll();
             p->font = CreateFontIndirectW(&spec);
             SendDlgItemMessageW(wnd, WR_PASSCODE, WM_SETFONT, reinterpret_cast<WPARAM>(p->font), TRUE);
             return TRUE;

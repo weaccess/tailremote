@@ -314,10 +314,9 @@ static bool guestToken(const std::wstring& token, size_t length) {
 
 // Guest credentials live only in the attended dialog. Never read or create a
 // profile, password, lock service identity or availability lease here.
-Result guestRequest(const std::string& server, const std::wstring& org, const Result& session, bool cancel) {
+Result guestRequest(const std::string& server, const Result& session, bool cancel) {
     Endpoint dest;
-    if (machine || !dest.parse(server) || org.size() > 63 ||
-        org.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789-") != org.npos) return {400};
+    if (machine || !dest.parse(server)) return {400};
     std::wstring headers = L"X-WeRemote-Guest: 1\r\n";
     const wchar_t* path = L"/v1/guest/windows";
     if (!session.request.empty()) {
@@ -325,12 +324,11 @@ Result guestRequest(const std::string& server, const std::wstring& org, const Re
         headers += L"X-WeRemote-Request: " + session.request + L"\r\nX-WeRemote-Grant: " + session.grant + L"\r\n";
         path = cancel ? L"/v1/guest/end" : L"/v1/guest/status";
     } else if (cancel) return {400};
-    else if (!org.empty()) headers += L"X-WeRemote-Organization: " + org + L"\r\n";
     Result out;
     Cert none(nullptr, CertFreeCertificateContext);
     out.status = send(dest, none, {}, path, headers, &out);
     if (!cancel && out.status == 204 && session.request.empty() &&
-        (!guestToken(out.grant, 64) || !guestToken(out.request, 32) || out.organization.empty() ||
+        (!guestToken(out.grant, 64) || !guestToken(out.request, 32) ||
          out.code.size() != 9 || out.code.find_first_not_of(L"0123456789") != out.code.npos)) out.status = 400;
     return out;
 }

@@ -41,10 +41,8 @@ CAPTION "WeRemote · Assistance ponctuelle"
 FONT 9, "Segoe UI"
 BEGIN
     LTEXT "", WR_TITLE, 12, 9, 276, 12, SS_NOPREFIX | SS_ENDELLIPSIS
-    LTEXT "Organisation", WR_CODE_LABEL, 12, 29, 88, 14
-    EDITTEXT WR_ORG, 105, 26, 181, 17, ES_AUTOHSCROLL
-    LTEXT "Limité à une session, sans inscription. Laissez le champ vide si votre support ne précise pas d’organisation.", WR_STATUS, 12, 50, 276, 62, SS_NOPREFIX
-    CTEXT "", WR_PASSCODE, 12, 94, 276, 20, SS_NOPREFIX | NOT WS_VISIBLE
+    LTEXT "Limité à une session, sans inscription.", WR_STATUS, 12, 27, 276, 60, SS_NOPREFIX
+    CTEXT "", WR_PASSCODE, 12, 90, 276, 22, SS_NOPREFIX
     PUSHBUTTON "Annuler", IDCANCEL, 12, 119, 98, 21
     PUSHBUTTON "Obtenir mon code", WR_ALLOW, 119, 119, 169, 21
 END

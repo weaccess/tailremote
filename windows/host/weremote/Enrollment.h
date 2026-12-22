@@ -12,8 +12,7 @@ struct Result {
     bool control = false;
     std::wstring code, technician;
 };
-Result guestRequest(const std::string& server, const std::wstring& organization,
-                    const Result& session, bool cancel = false);
+Result guestRequest(const std::string& server, const Result& session, bool cancel = false);
 std::wstring controller();
 bool hasPassword();
 bool profileUsesLock();
