@@ -324,12 +324,18 @@ Result guestRequest(const std::string& server, const Result& session, bool cance
         headers += L"X-WeRemote-Request: " + session.request + L"\r\nX-WeRemote-Grant: " + session.grant + L"\r\n";
         path = cancel ? L"/v1/guest/end" : L"/v1/guest/status";
     } else if (cancel) return {400};
+    else if (!session.code.empty()) {
+        if (session.code.size() != 8 || session.code.find_first_not_of(L"0123456789") != session.code.npos) return {400};
+        path = L"/v1/guest/join/windows";
+        headers += L"X-WeRemote-Code: " + session.code + L"\r\n";
+    }
     Result out;
     Cert none(nullptr, CertFreeCertificateContext);
     out.status = send(dest, none, {}, path, headers, &out);
     if (!cancel && out.status == 204 && session.request.empty() &&
         (!guestToken(out.grant, 64) || !guestToken(out.request, 32) ||
-         out.code.size() != 9 || out.code.find_first_not_of(L"0123456789") != out.code.npos)) out.status = 400;
+         (session.code.empty() ? (out.code.size() != 9 || out.code.find_first_not_of(L"0123456789") != out.code.npos)
+                               : out.state != L"pending"))) out.status = 400;
     return out;
 }
 

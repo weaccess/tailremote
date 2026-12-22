@@ -8,7 +8,7 @@ struct GuestDialog {
     Result offer{}, response{};
     std::thread worker;
     std::atomic_bool stop{false};
-    bool closing{}, sharing{}, pending{};
+    bool closing{}, sharing{}, pending{}, anonymous{};
     HFONT font{};
 
     void text(int id, const std::wstring& value) {
@@ -37,11 +37,35 @@ struct GuestDialog {
             PostMessageW(window, completed, 1, 0);
         });
     }
+    void begin(bool join) {
+        if (worker.joinable() || closing || pending || sharing || !offer.request.empty()) return;
+        anonymous = join;
+        offer.code.clear();
+        if (join) {
+            wchar_t input[32]{};
+            GetDlgItemTextW(window, WR_CODE, input, 32);
+            for (const wchar_t c : input) {
+                if (!c) break;
+                if (c != L' ' && c != L'-') offer.code += c;
+            }
+            SecureZeroMemory(input, sizeof(input));
+            if (offer.code.size() != 8 || offer.code.find_first_not_of(L"0123456789") != offer.code.npos) {
+                text(WR_STATUS, L"Saisissez les huit chiffres communiqués par votre technicien.");
+                SetFocus(GetDlgItem(window, WR_CODE));
+                return;
+            }
+        }
+        text(WR_CODE, L"");
+        ShowWindow(GetDlgItem(window, WR_GUEST), SW_HIDE);
+        ShowWindow(GetDlgItem(window, WR_CODE), SW_HIDE);
+        SetFocus(GetDlgItem(window, IDCANCEL));
+        poll();
+    }
     void poll() {
         if (worker.joinable() || pending || closing || sharing) return;
         if (offer.request.empty()) {
             enable(WR_ALLOW, false);
-            text(WR_STATUS, L"Création du code…");
+            text(WR_STATUS, anonymous ? L"Vérification du code…" : L"Création du code…");
         }
         worker = std::thread([this] {
             response = guestRequest(address, offer);
@@ -55,26 +79,36 @@ struct GuestDialog {
         const bool first = offer.request.empty();
         if (first && response.status == 204) offer = std::move(response);
         if (closing) { withdraw(); return; }
-        if (first && !offer.request.empty()) {
+        if (first && !offer.request.empty() && anonymous) {
+            text(WR_STATUS, L"Code reconnu. Vérification de la disponibilité du technicien…");
+            poll();
+        } else if (first && !offer.request.empty()) {
             text(WR_STATUS, L"Communiquez ce code à votre support de confiance uniquement. Valable 5 minutes. Rien n’est partagé avant votre accord.");
             text(WR_PASSCODE, offer.code.substr(0,3) + L"   " + offer.code.substr(3,3) + L"   " + offer.code.substr(6));
             text(WR_ALLOW, L"En attente du support…");
             SetTimer(window, heartbeat, 1600, nullptr);
         } else if (first) {
             text(WR_STATUS, response.status == 429 ? L"Trop de demandes. Réessayez plus tard." :
+                anonymous && response.status == 404 ? L"Code incorrect ou expiré. Vérifiez les huit chiffres avec le technicien." :
                 L"Assistance indisponible. Vérifiez le serveur et votre connexion.");
+            offer.code.clear();
+            ShowWindow(GetDlgItem(window, WR_GUEST), SW_SHOW);
+            ShowWindow(GetDlgItem(window, WR_CODE), SW_SHOW);
             enable(WR_ALLOW, true);
+            SetFocus(GetDlgItem(window, WR_CODE));
         } else if (response.status != 204 || (response.state != L"waiting" && response.state != L"pending")) {
             KillTimer(window, heartbeat);
             text(WR_PASSCODE, L"");
             text(WR_STATUS, L"Code expiré, demande annulée ou connexion perdue. Fermez puis relancez l’assistance.");
             text(IDCANCEL, L"Fermer");
-        } else if (response.state == L"pending" && !response.technician.empty()) {
+        } else if (response.state == L"pending" && (anonymous || !response.technician.empty())) {
             KillTimer(window, heartbeat);
             pending = true;
             text(WR_PASSCODE, L"");
+            if (anonymous) response.technician = L"Technicien invité · identité non vérifiée";
             text(WR_STATUS, response.technician +
-                 L"\r\nVérifiez votre interlocuteur. Partager l’écran, le clavier et la souris pour 20 minutes au maximum ?");
+                 (anonymous ? L"\r\nAcceptez uniquement si vous avez contacté ce support. Refusez tout appel inattendu." : L"\r\nVérifiez votre interlocuteur.") +
+                 L"\r\nPartager l’écran, le clavier et la souris pour 20 minutes au maximum ?");
             text(WR_ALLOW, L"Partager ce PC");
             text(IDCANCEL, L"Refuser");
             enable(WR_ALLOW, true);
@@ -110,8 +144,10 @@ struct GuestDialog {
             GetObjectW(reinterpret_cast<HFONT>(SendMessageW(wnd, WM_GETFONT, 0, 0)), sizeof(spec), &spec);
             spec.lfHeight = spec.lfHeight * 3 / 2;
             spec.lfWeight = FW_BOLD;
-            p->poll();
+            p->text(WR_PASSCODE, L"");
+            SendDlgItemMessageW(wnd, WR_CODE, EM_SETLIMITTEXT, 20, 0);
             p->font = CreateFontIndirectW(&spec);
+            SendDlgItemMessageW(wnd, WR_CODE, WM_SETFONT, reinterpret_cast<WPARAM>(p->font), TRUE);
             SendDlgItemMessageW(wnd, WR_PASSCODE, WM_SETFONT, reinterpret_cast<WPARAM>(p->font), TRUE);
             return TRUE;
         }
@@ -129,8 +165,9 @@ struct GuestDialog {
         case completed: p->result(w != 0); return TRUE;
         case WM_COMMAND:
             if (LOWORD(w) == IDCANCEL) { if (!p->closing) p->withdraw(); return TRUE; }
+            if (LOWORD(w) == WR_GUEST && HIWORD(w) == BN_CLICKED) { p->begin(false); return TRUE; }
             if (LOWORD(w) == WR_ALLOW && HIWORD(w) == BN_CLICKED && IsWindowEnabled(GetDlgItem(wnd, WR_ALLOW))) {
-                if (p->pending) p->approve(); else p->poll();
+                if (p->pending) p->approve(); else p->begin(true);
                 return TRUE;
             }
         }

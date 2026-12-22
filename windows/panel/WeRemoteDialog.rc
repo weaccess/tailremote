@@ -41,8 +41,10 @@ CAPTION "WeRemote · Assistance ponctuelle"
 FONT 9, "Segoe UI"
 BEGIN
     LTEXT "", WR_TITLE, 12, 9, 276, 12, SS_NOPREFIX | SS_ENDELLIPSIS
-    LTEXT "Limité à une session, sans inscription.", WR_STATUS, 12, 27, 276, 60, SS_NOPREFIX
+    LTEXT "Entrez les huit chiffres donnés par votre technicien. N’acceptez aucune demande inattendue. Aucune image n’est partagée avant votre accord.", WR_STATUS, 12, 27, 276, 60, SS_NOPREFIX
+    EDITTEXT WR_CODE, 66, 75, 168, 22, ES_AUTOHSCROLL | ES_CENTER
+    PUSHBUTTON "Obtenir mon code", WR_GUEST, 90, 119, 96, 21
     CTEXT "", WR_PASSCODE, 12, 90, 276, 22, SS_NOPREFIX
-    PUSHBUTTON "Annuler", IDCANCEL, 12, 119, 98, 21
-    PUSHBUTTON "Obtenir mon code", WR_ALLOW, 119, 119, 169, 21
+    DEFPUSHBUTTON "Annuler", IDCANCEL, 12, 119, 72, 21
+    PUSHBUTTON "Vérifier le code", WR_ALLOW, 192, 119, 96, 21
 END
