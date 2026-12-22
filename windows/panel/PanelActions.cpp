@@ -1,5 +1,6 @@
 #include "BrowserSelect.h"
 #include "PanelState.h"
+#include "Tailnet.h"
 #include "WinFs.h"
 
 namespace panel_ui {
@@ -175,6 +176,11 @@ LRESULT CALLBACK hoverProc(HWND w, UINT msg, WPARAM a, LPARAM b, UINT_PTR subcla
 }
 
 void refresh() {
+    if (shareTab == ShareTab::WeRemote) {
+        model.login = tv::weRemoteLaunchAtLogin();
+        render();
+        return;
+    }
     if (busy || IsIconic(window))
         return;
     busy = true;
@@ -496,36 +502,7 @@ void activate(int id) {
     }
     switch (id) {
     case WrToggle: tv::weremote::toggle(); return;
-    case RemoteUnlock: {
-        bool enable = !model.remoteUnlock;
-        serviceBusy = true;
-        render();
-        HWND owner = window;
-        std::thread([owner, enable] {
-            wchar_t selfPath[MAX_PATH]{};
-            GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-            auto hostExe = tv::fs::join(tv::fs::parentPath(selfPath), L"TailRemote.exe");
-            SHELLEXECUTEINFOW sei{sizeof sei};
-            sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-            sei.hwnd = owner;
-            sei.lpVerb = L"runas";
-            sei.lpFile = hostExe.c_str();
-            sei.lpParameters = enable ? L"--install-service" : L"--uninstall-service";
-            sei.nShow = SW_HIDE;
-            DWORD err = 0;
-            if (!ShellExecuteExW(&sei)) {
-                err = GetLastError();
-            } else if (sei.hProcess) {
-                WaitForSingleObject(sei.hProcess, 15000);
-                DWORD code = 1;
-                if (GetExitCodeProcess(sei.hProcess, &code) && code != 0)
-                    err = code;
-                CloseHandle(sei.hProcess);
-            }
-            PostMessageW(owner, serviceDone, enable ? 1 : 0, LPARAM(err));
-        }).detach();
-        return;
-    }
+    case RemoteUnlock: return; // No service in the portable edition.
     case WinMinBtn: {
         ShowWindow(window, SW_MINIMIZE);
         return;
@@ -623,10 +600,12 @@ void activate(int id) {
         return;
     }
     case Login: {
-        pending = !model.login;
-        settingsBusy = true;
+        const bool desired = !model.login;
+        const bool saved = tv::setWeRemoteLaunchAtLogin(desired);
+        model.login = tv::weRemoteLaunchAtLogin();
         render();
-        refresh();
+        if (!saved || model.login != desired)
+            MessageBoxW(window, T(tv::i18n::Key::ErrUpdateLogin).c_str(), L"WeRemote", MB_OK | MB_ICONERROR);
         return;
     }
     case Copy: copy(); return;

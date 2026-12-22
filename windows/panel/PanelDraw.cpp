@@ -184,7 +184,7 @@ static void drawControl(int id) {
         float cbY = (float(bh) - cbSize) * 0.5f;
         drawCheckbox(pxf(2.0f), cbY, cbSize, checked, hot, enabled);
         drawText(controls[id].text, fmtRegular.Get(), cbSize + pxf(8.0f), 0.0f,
-                 float(bw) - cbSize - pxf(8.0f), float(bh), enabled ? muted : line);
+                 float(bw) - cbSize - pxf(8.0f), float(bh), enabled ? ink : muted);
     } else if (id >= FirstPeer) {
         size_t index = id - FirstPeer;
         if (hot || pressed)
@@ -596,7 +596,7 @@ void paint() {
             rt->DrawLine(D2D1::Point2F(0.0f, fy), D2D1::Point2F(pxf(float(width)), fy), dbr.Get(), 1.0f);
         }
 
-        for (int id : {StatusLabel, TabWeRemote, WinMinBtn, WinCloseBtn, FooterVersion})
+        for (int id : {StatusLabel, TabWeRemote, WinMinBtn, WinCloseBtn, FooterVersion, RemoteUnlock, Login})
             drawControl(id);
         if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {
             discardPanelTarget();

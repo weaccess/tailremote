@@ -158,6 +158,8 @@ bool reverseActive(const std::string& dns, bool switchDirection);
 std::string deviceName();
 std::string deviceType();
 bool launchAtLogin();
+bool weRemoteLaunchAtLogin();
+bool setWeRemoteLaunchAtLogin(bool enabled);
 void ensureDefaultLaunchAtLogin();
 std::string resolvedLanguage();
 std::string skippedUpdateVersion();

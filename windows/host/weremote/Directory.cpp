@@ -149,6 +149,9 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
         headers.append(code.begin(), code.end());
         headers += L"\r\n";
     }
+#ifdef WEREMOTE_REVISION
+    headers += L"X-WeRemote-Revision: " WEREMOTE_REVISION L"\r\n";
+#endif
     void* body = len ? name : nullptr;
     if (password && !password->empty()) {
         body = password->data();

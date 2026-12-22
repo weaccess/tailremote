@@ -66,6 +66,14 @@ std::wstring loginCommand() {
     if (dir.empty()) return {};
     return L"\"" + fs::join(dir, L"TailRemote.exe") + L"\" --tray";
 }
+std::wstring weRemoteCommand() {
+    // The portable file may have been renamed. Leave upstream's login item alone.
+    std::wstring path(32768, L'\0');
+    DWORD n = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
+    if (!n || n >= path.size()) return {};
+    path.resize(n);
+    return L"\"" + path + L"\" --tray";
+}
 void markLoginItemConfigured() {
     auto hive = openActiveUserHive(KEY_SET_VALUE | KEY_CREATE_SUB_KEY);
     DWORD one = 1;
@@ -75,6 +83,15 @@ void markLoginItemConfigured() {
 bool launchAtLogin() {
     auto cmd = loginCommand();
     return !cmd.empty() && _wcsicmp(read(run, L"TailRemote").c_str(), cmd.c_str()) == 0;
+}
+bool weRemoteLaunchAtLogin() {
+    auto cmd = weRemoteCommand();
+    return !cmd.empty() && _wcsicmp(read(run, L"WeRemote").c_str(), cmd.c_str()) == 0;
+}
+bool setWeRemoteLaunchAtLogin(bool enabled) {
+    if (!enabled) return weRemoteLaunchAtLogin() && removeValue(run, L"WeRemote");
+    auto cmd = weRemoteCommand();
+    return !cmd.empty() && cmd.size() <= 260 && save(run, L"WeRemote", cmd);
 }
 void ensureDefaultLaunchAtLogin() {
     auto hive = openActiveUserHive(KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_CREATE_SUB_KEY);

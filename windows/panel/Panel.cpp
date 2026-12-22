@@ -1,4 +1,5 @@
 #include "PanelState.h"
+#include "Tailnet.h"
 
 namespace panel_ui {
 
@@ -143,6 +144,7 @@ static LRESULT onCreate(HWND w) {
     resetRenderCache();
     hasFetched = false;
     fonts();
+    model.login = tv::weRemoteLaunchAtLogin();
     tv::weremote::mount(w);
     render(true);
     // Availability is driven by the authenticated directory heartbeat.

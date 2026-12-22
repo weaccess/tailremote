@@ -153,6 +153,13 @@ add_library(host STATIC
   host/VirtualDisplay.cpp
   host/VirtualDisplayPackage.cpp
 )
+# Only builds from a known checkout report a revision to the directory.
+execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
+                OUTPUT_VARIABLE wr_revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+string(LENGTH "${wr_revision}" wr_length)
+if(wr_length EQUAL 40 AND wr_revision MATCHES "^[0-9a-f]+$")
+  target_compile_definitions(host PRIVATE WEREMOTE_REVISION=L\"${wr_revision}\")
+endif()
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
 
 add_executable(TailRemote WIN32

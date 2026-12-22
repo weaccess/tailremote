@@ -347,7 +347,7 @@ void render(bool forceLayout) {
         set(RemoteUnlock, T(tv::i18n::Key::RemoteUnlockLabel));
         set(Login, T(tv::i18n::Key::LaunchAtLoginLabel));
         set(NoInterface, T(tv::i18n::Key::DirectStatusNoInterface));
-        updateTooltipText(RemoteUnlock, T(tv::i18n::Key::RemoteUnlockTooltip));
+        updateTooltipText(RemoteUnlock, L"Indisponible dans la version portable. Le déverrouillage Windows nécessite un service installé.");
         updateTooltipText(DirPortPill, T(tv::i18n::Key::DirectPortTooltip));
         updateTooltipText(DirResetBtn, T(tv::i18n::Key::DirectRotateTooltip));
         needLayout = true;
@@ -400,7 +400,8 @@ void render(bool forceLayout) {
         needLayout = true;
     }
 
-    for (int id : {TabTailscale, TabDirect, RemoteUnlock, Login}) showIfChanged(id, false);
+    for (int id : {TabTailscale, TabDirect}) showIfChanged(id, false);
+    for (int id : {RemoteUnlock, Login}) showIfChanged(id, true);
     enableIfChanged(FooterVersion, false); // Upstream updates would replace this edition.
     const bool showTs = (shareTab == ShareTab::Tailscale);
     const bool httpsReq = isTailscaleHttpsRequired();
@@ -564,8 +565,8 @@ void render(bool forceLayout) {
         updateTooltipText(FooterVersion, L"TailRemote · Édition WeRemote");
     }
 
-    enableIfChanged(Login, model.reachable && !settingsBusy);
-    enableIfChanged(RemoteUnlock, !serviceBusy);
+    enableIfChanged(Login, !settingsBusy);
+    enableIfChanged(RemoteUnlock, false); // Portable edition has no privileged service.
     if (!c.initialized || model.login != c.login) {
         c.login = model.login;
         invalidateControl(Login);
