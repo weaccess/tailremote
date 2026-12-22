@@ -25,4 +25,3 @@
 #define WR_RESET 6127
 #define WR_REPAIR 6128
 #define WR_OPERATOR 6129
-#define WR_QR 6130

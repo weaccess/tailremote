@@ -1,8 +1,6 @@
 #pragma once
-#include <memory>
 #include <string>
 #include <string_view>
-#include <quirc.h>
 
 namespace tv::weremote {
 struct Invitation {
@@ -33,31 +31,15 @@ struct Invitation {
         constexpr std::wstring_view prefix = L"WR1|windows|";
         if (!raw.starts_with(prefix)) return false;
         raw.remove_prefix(prefix.size());
-        const auto split = raw.find(L'|');
-        if (split == raw.npos || !validServer(raw.substr(0, split))) return false;
-        const auto token = raw.substr(split + 1);
-        if (token.size() != 64 || token.find_first_not_of(L"0123456789abcdef") != token.npos) return false;
-        server.assign(raw.substr(0, split));
+        // The only URL is at the end. No secret in its path, query or fragment.
+        constexpr std::wstring_view separator = L"|https://";
+        if (raw.size() <= 64 || !raw.substr(64).starts_with(separator)) return false;
+        const auto token = raw.substr(0, 64);
+        const auto host = raw.substr(64 + separator.size());
+        if (!validServer(host) || token.find_first_not_of(L"0123456789abcdef") != token.npos) return false;
+        server.assign(host);
         code.assign(token);
         return true;
-    }
-
-    // One cropped QR image, selected by the user. No camera, network or file access.
-    bool decode(const unsigned char* bgra, int width, int height) {
-        if (!bgra || width < 40 || height < 40 || width > 2048 || height > 2048) return false;
-        std::unique_ptr<quirc, decltype(&quirc_destroy)> scanner(quirc_new(), quirc_destroy);
-        if (!scanner || quirc_resize(scanner.get(), width, height) != 0) return false;
-        auto gray = quirc_begin(scanner.get(), nullptr, nullptr);
-        for (int i = 0; i < width * height; ++i, bgra += 4)
-            gray[i] = static_cast<unsigned char>((bgra[0] + 2 * bgra[1] + bgra[2]) / 4);
-        quirc_end(scanner.get());
-        if (quirc_count(scanner.get()) != 1) return false;
-        quirc_code symbol{};
-        quirc_data payload{};
-        quirc_extract(scanner.get(), 0, &symbol);
-        if (quirc_decode(&symbol, &payload) != QUIRC_SUCCESS || payload.payload_len < 1 || payload.payload_len > 336)
-            return false;
-        return parse(std::wstring(payload.payload, payload.payload + payload.payload_len));
     }
 };
 }
