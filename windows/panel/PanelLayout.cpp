@@ -351,7 +351,7 @@ void render(bool forceLayout) {
         set(Login, T(tv::i18n::Key::LaunchAtLoginLabel));
         set(NoInterface, T(tv::i18n::Key::DirectStatusNoInterface));
         updateTooltipText(RemoteUnlock, installed ?
-            L"Configurer l’accès à l’écran verrouillé. Nécessite un administrateur et une inscription distincte." :
+            L"Accès à l’écran verrouillé et reprise sur le même bureau. Nécessite le mot de passe du poste et l’accord d’un administrateur local." :
             L"Indisponible dans la version portable. Le déverrouillage Windows nécessite un service installé.");
         updateTooltipText(DirPortPill, T(tv::i18n::Key::DirectPortTooltip));
         updateTooltipText(DirResetBtn, T(tv::i18n::Key::DirectRotateTooltip));

@@ -132,6 +132,26 @@ bool load(Endpoint& dest, Cert& cert) {
     return cert && CertSetCertificateContextProperty(cert.get(), CERT_KEY_PROV_INFO_PROP_ID, 0, &p);
 }
 
+std::wstring fingerprint(const Cert& cert) {
+    BYTE hash[32]{};
+    DWORD size=sizeof hash;
+    if (!CryptHashCertificate2(BCRYPT_SHA256_ALGORITHM,0,nullptr,cert->pbCertEncoded,
+                               cert->cbCertEncoded,hash,&size) || size!=sizeof hash) return {};
+    std::wstring out;
+    constexpr wchar_t hex[]=L"0123456789abcdef";
+    for (BYTE b:hash) {
+        out+=hex[b>>4];
+        out+=hex[b&15];
+    }
+    return out;
+}
+
+std::wstring panelInstance() {
+    FILETIME start{},exitTime{},kernel{},user{};
+    if (!GetProcessTimes(GetCurrentProcess(),&start,&exitTime,&kernel,&user)) return {};
+    return std::to_wstring(start.dwHighDateTime)+L"-"+std::to_wstring(start.dwLowDateTime);
+}
+
 DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
            const wchar_t* path, std::wstring headers = {}, Result* result = nullptr, std::string* password = nullptr) {
     // A profile is fixed for the lifetime of the panel. Reuse its TLS
@@ -157,7 +177,7 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
         headers.append(code.begin(), code.end());
         headers += L"\r\n";
     }
-    if (machine) headers += L"X-WeRemote-Access: locked-v1\r\n";
+    if (machine) headers += L"X-WeRemote-Access: paired-v2\r\n";
 #ifdef WEREMOTE_REVISION
     headers += L"X-WeRemote-Revision: " WEREMOTE_REVISION L"\r\n";
 #endif
@@ -187,7 +207,7 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
         result->control = header(L"X-WeRemote-Mode") == L"control";
         result->grant = header(L"X-WeRemote-Grant");
         result->state = header(L"X-WeRemote-State");
-        if (machine && header(L"X-WeRemote-Access") != L"locked-v1") result->grant.clear();
+        if (machine && header(L"X-WeRemote-Access") != L"paired-v2") result->grant.clear();
     }
     return status;
 }
@@ -247,7 +267,37 @@ void useLockIdentity() {
     profile = lockProfile;
     container = L"WeRemote.Lock.v1";
 }
-bool removeLockIdentity() { return machine && forget(); }
+bool removeLockIdentity() {
+    if (!machine || !forget()) return false;
+    RegDeleteKeyValueW(root,profile,L"Parent");
+    RegDeleteKeyValueW(root,profile,L"ServiceFingerprint");
+    return true;
+}
+
+// The elevated helper receives only public data. It never has to open
+// the interactive user's private key, even with separate admin credentials.
+std::wstring lockArguments() {
+    if (lockEnabled()) return L"--lock-disable";
+    Endpoint dest;
+    Cert cert(nullptr, CertFreeCertificateContext);
+    if (machine || !hasPassword() || !load(dest,cert)) return {};
+    const auto parent=fingerprint(cert);
+    if (parent.empty()) return {};
+    return L"--lock-settings "+dest.host+L":"+std::to_wstring(dest.port)+L" "+parent;
+}
+
+bool createLockIdentity(const std::string& server, const std::wstring& parent) {
+    Endpoint dest;
+    Cert cert(nullptr, CertFreeCertificateContext);
+    if (!machine || !dest.parse(server) || !create(cert)) return false;
+    auto put=[](const wchar_t* name,const std::wstring& value) {
+        return value.size()==64 && RegSetKeyValueW(root,profile,name,REG_SZ,
+            value.c_str(),65*sizeof(wchar_t))==ERROR_SUCCESS;
+    };
+    if (save(server,cert) && put(L"Parent",parent) && put(L"ServiceFingerprint",fingerprint(cert))) return true;
+    removeLockIdentity();
+    return false;
+}
 
 void controlSocket(HINTERNET ws, std::atomic_bool& stop, Permissions permissions);
 
@@ -290,7 +340,7 @@ std::wstring controller() {
 
 Result enroll(const std::string& address, const std::string& code) {
     Endpoint dest;
-    if (!dest.parse(address) || code.size() != 64 ||
+    if (machine || !dest.parse(address) || code.size() != 64 ||
         code.find_first_not_of("0123456789abcdef") != code.npos) return {400};
     Cert cert(nullptr, CertFreeCertificateContext);
     if (!create(cert)) return {409};
@@ -298,7 +348,7 @@ Result enroll(const std::string& address, const std::string& code) {
         forget();
         return {500};
     }
-    auto status = send(dest, cert, code, machine ? L"/v1/enroll-lock" : L"/v1/enroll");
+    auto status = send(dest, cert, code, L"/v1/enroll");
     if (status != 201) forget();
     return {status};
 }
@@ -327,6 +377,27 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
     if (!load(dest, cert)) return {401};
     const wchar_t* path = L"/v1/availability";
     std::wstring headers = L"X-WeRemote-Capability: control-v2\r\n";
+    if (machine) {
+        const auto parent=lockSetting(L"Parent");
+        bool locked=false;
+        const auto logon=consoleLogon(locked);
+        if (action!=Action::Available || parent.empty() || logon.empty() || !locked || !lockEnabled()) return {403};
+        headers+=L"X-WeRemote-Parent: "+parent+L"\r\nX-WeRemote-Logon: "+logon+L"\r\n";
+        Result out;
+        out.status=send(dest,cert,{},L"/v1/lock-availability",headers,&out);
+        return out;
+    }
+    bool onLockScreen=false;
+    const auto logon=action==Action::Available ? consoleLogon(onLockScreen) : std::wstring{};
+    if (action==Action::Available && !logon.empty()) {
+        headers+=onLockScreen ? L"X-WeRemote-Desktop: locked\r\n" : L"X-WeRemote-Desktop: open\r\n";
+        static const bool installed=installedCopy();
+        const auto service=lockSetting(L"ServiceFingerprint");
+        if (installed && lockEnabled() && hasPassword() && !service.empty() && lockSetting(L"Parent")==fingerprint(cert)) {
+            headers+=L"X-WeRemote-Link: "+service+L"\r\nX-WeRemote-Logon: "+logon+
+                L"\r\nX-WeRemote-Instance: "+panelInstance()+L"\r\n";
+        }
+    }
     if (action == Action::Password) {
         rememberAvailability(false);
         // Forget the previous local opt-in even when the network is down.
@@ -379,6 +450,12 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
     } else if (action != Action::Available) return {400};
     Result result;
     result.status = send(dest, cert, {}, path, headers, &result);
+    // A user process never accepts input on behalf of the lock screen.
+    if (onLockScreen) {
+        result.request.clear();
+        result.state.clear();
+        result.grant.clear();
+    }
     if (action != Action::Available || grant.empty() || result.grant != grant)
         result.grant.clear();
     return result;

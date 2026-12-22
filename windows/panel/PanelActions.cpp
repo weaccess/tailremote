@@ -512,7 +512,12 @@ void activate(int id) {
         settings.fMask = SEE_MASK_NOCLOSEPROCESS;
         settings.lpVerb = L"runas";
         settings.lpFile = exe;
-        settings.lpParameters = L"--lock-settings";
+        const auto arguments=tv::weremote::lockArguments();
+        if (arguments.empty()) {
+            MessageBoxW(window,L"Inscrivez ce poste puis définissez son mot de passe permanent WeRemote avant d’activer le déverrouillage.",L"WeRemote",MB_ICONINFORMATION);
+            return;
+        }
+        settings.lpParameters = arguments.c_str();
         settings.nShow = SW_SHOWNORMAL;
         if (!ShellExecuteExW(&settings) || !settings.hProcess) return;
         serviceBusy = true;

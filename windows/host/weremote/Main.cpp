@@ -18,7 +18,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         const auto& cmd = args[1];
         if (cmd == "--lock-service") return tv::weremote::installedCopy() ? tv::runService() : 2;
         if (cmd == "--lock-host") return tv::weremote::lockHost();
-        if (cmd == "--lock-settings") return tv::weremote::configureLock(instance);
+        if (cmd == "--lock-settings" && args.size()==4) return tv::weremote::configureLock(args[2],args[3]);
+        if (cmd == "--lock-disable" && args.size()==2) return tv::weremote::configureLock({},{});
         if (cmd == "weremote" || cmd == "--help" || cmd == "-h" || cmd == "help") return tv::runCli(args, true);
         if (cmd != "--weremote" && cmd != "--panel" && cmd != "--tray") return 2;
     }

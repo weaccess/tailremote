@@ -31,23 +31,3 @@ BEGIN
     LTEXT "Fermer la fenêtre garde ce poste disponible.", WR_HINT, 0, 79, 181, 26
     PUSHBUTTON "Quitter", WR_QUIT, 201, 80, 84, 19, BS_OWNERDRAW
 END
-
-WR_LOCK DIALOGEX 0, 0, 332, 217
-STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "WeRemote · Écran verrouillé"
-FONT 9, "Segoe UI"
-BEGIN
-    LTEXT "Accès réservé à l’écran verrouillé. Utilisez une invitation distincte et un mot de passe WeRemote dédié. Windows demandera toujours vos identifiants. Le partage cesse au déverrouillage.", -1, 12, 10, 308, 34
-    LTEXT "Serveur HTTPS", -1, 12, 52, 94, 12
-    EDITTEXT WR_SERVER, 110, 49, 210, 16, ES_AUTOHSCROLL
-    LTEXT "Invitation distincte", -1, 12, 76, 94, 12
-    EDITTEXT WR_CODE, 110, 73, 210, 16, ES_AUTOHSCROLL | ES_PASSWORD
-    LTEXT "Mot de passe", -1, 12, 100, 94, 12
-    EDITTEXT WR_PASSWORD, 110, 97, 210, 16, ES_AUTOHSCROLL | ES_PASSWORD
-    LTEXT "Confirmer", -1, 12, 124, 94, 12
-    EDITTEXT WR_REPEAT, 110, 121, 210, 16, ES_AUTOHSCROLL | ES_PASSWORD
-    LTEXT "14 à 64 caractères ASCII, chiffres et lettres, sans espace. Ne saisissez pas votre mot de passe Windows.", WR_STATUS, 12, 146, 308, 31
-    PUSHBUTTON "Désactiver et dissocier", WR_REMOVE, 12, 185, 117, 20
-    PUSHBUTTON "Annuler", IDCANCEL, 153, 185, 77, 20
-    DEFPUSHBUTTON "Activer", IDOK, 239, 185, 81, 20
-END
