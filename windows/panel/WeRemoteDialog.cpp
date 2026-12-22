@@ -1,6 +1,7 @@
 #include "PanelInternal.h"
 #include "WeRemoteDialog.h"
 #include "WeRemoteIds.h"
+#include "WeRemoteInvitation.h"
 #include "weremote/Enrollment.h"
 #include "weremote/Control.h"
 #include "DirectNetwork.h"
@@ -13,13 +14,40 @@ constexpr UINT completed = WM_APP + 73;
 constexpr UINT_PTR heartbeat = 1;
 
 std::wstring field(HWND window, int id) {
-    wchar_t buffer[272]{};
+    wchar_t buffer[352]{};
     const int size = GetDlgItemTextW(window, id, buffer, ARRAYSIZE(buffer));
     std::wstring value(buffer, size);
     SecureZeroMemory(buffer, sizeof(buffer));
     value.erase(0, value.find_first_not_of(L" \r\n\t"));
     if (!value.empty()) value.erase(value.find_last_not_of(L" \r\n\t") + 1);
     return value;
+}
+
+bool readClipboardQR(HWND window, Invitation& invitation) {
+    if (!OpenClipboard(window)) return false;
+    auto bitmap = static_cast<HBITMAP>(GetClipboardData(CF_BITMAP));
+    BITMAP bm{};
+    std::vector<unsigned char> pixels;
+    int rows = 0;
+    if (bitmap && GetObjectW(bitmap, sizeof(bm), &bm) == sizeof(bm) &&
+        bm.bmWidth >= 40 && bm.bmHeight >= 40 && bm.bmWidth <= 2048 && bm.bmHeight <= 2048) {
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(info.bmiHeader);
+        info.bmiHeader.biWidth = bm.bmWidth;
+        info.bmiHeader.biHeight = -bm.bmHeight;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        if (HDC dc = GetDC(window)) {
+            pixels.resize(static_cast<size_t>(bm.bmWidth) * bm.bmHeight * 4);
+            rows = GetDIBits(dc, bitmap, 0, bm.bmHeight, pixels.data(), &info, DIB_RGB_COLORS);
+            ReleaseDC(window, dc);
+        }
+    }
+    CloseClipboard();
+    bool ok = rows > 0 && rows == bm.bmHeight && invitation.decode(pixels.data(), bm.bmWidth, rows);
+    if (!pixels.empty()) SecureZeroMemory(pixels.data(), pixels.size());
+    return ok;
 }
 
 struct Dialog {
@@ -211,6 +239,13 @@ struct Dialog {
         SetFocus(GetDlgItem(window, WR_CODE));
     }
 
+    void fillInvitation(Invitation& invitation) {
+        text(WR_SERVER, invitation.server.c_str());
+        text(WR_CODE, invitation.code.c_str());
+        SecureZeroMemory(invitation.code.data(), invitation.code.size() * sizeof(wchar_t));
+        text(WR_STATUS, L"Vérifiez le serveur avec votre administrateur, puis cliquez sur Inscrire ce poste.");
+    }
+
     void render() {
         const bool idle = !worker.joinable() && !closing;
         const bool pending = online && !request.empty() && !accepted && !confirming;
@@ -221,6 +256,8 @@ struct Dialog {
         visible(WR_STATUS, request.empty());
         visible(WR_OPERATOR, !request.empty());
         visible(WR_RESET, configure);
+        visible(WR_QR, !registered && result.status != 409);
+        enable(WR_QR, !registered && idle);
         visible(WR_REPAIR, !registered && result.status == 409);
         enable(WR_RESET, configure && idle);
         enable(WR_REPAIR, !registered && idle);
@@ -300,6 +337,11 @@ struct Dialog {
                 text(WR_STATUS, L"Collez le code à 64 caractères depuis « Ajouter un poste ».");
                 return;
             }
+            const auto prompt = L"Inscrire ce poste sur https://" + address +
+                L" ?\n\nVérifiez cette adresse auprès de votre administrateur. Ce serveur pourra demander une prise en main.";
+            if (MessageBoxW(owner, prompt.c_str(), L"WeRemote · Vérifier le serveur",
+                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES ||
+                closing || registered || worker.joinable() || !IsWindow(window)) return;
             text(WR_CODE, L"");
             text(WR_STATUS, L"Inscription en cours…");
         } else if (action == Action::Stop) {
@@ -466,7 +508,7 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         p->text(WR_SERVER, p->registered ? server.c_str() : L"directory.remote.weaccess.pro");
         p->text(WR_STATUS, p->registered ? L"Poste déjà inscrit sur ce profil Windows." : L"Vérifiez le serveur avant de saisir votre code.");
         SendDlgItemMessageW(window, WR_SERVER, EM_SETLIMITTEXT, 260, 0);
-        SendDlgItemMessageW(window, WR_CODE, EM_SETLIMITTEXT, 96, 0);
+        SendDlgItemMessageW(window, WR_CODE, EM_SETLIMITTEXT, 340, 0);
         SendDlgItemMessageW(window, WR_PIN, EM_SETLIMITTEXT, 6, 0);
         p->render();
         if (p->password && resumeAvailability()) p->start(Action::Available);
@@ -512,12 +554,29 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         }
         if (LOWORD(w) == WR_QUIT) { p->close(); return TRUE; }
         if (LOWORD(w) == IDCANCEL) { PostMessageW(p->owner, WM_CLOSE, 0, 0); return TRUE; }
+        if (LOWORD(w) == WR_CODE && HIWORD(w) == EN_CHANGE && !p->registered && !p->worker.joinable()) {
+            auto value = field(window, WR_CODE);
+            if (value.starts_with(L"WR1|")) {
+                Invitation invitation;
+                if (invitation.parse(value)) p->fillInvitation(invitation);
+                else p->text(WR_STATUS, L"Invitation Windows incorrecte ou incomplète.");
+            }
+            if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
+            return TRUE;
+        }
         if (LOWORD(w) == WR_PIN && HIWORD(w) == EN_CHANGE) {
             p->enable(WR_ALLOW, !p->worker.joinable() && GetWindowTextLengthW(GetDlgItem(window, WR_PIN)) == 6);
             return TRUE;
         }
         if (HIWORD(w) != BN_CLICKED || p->closing || p->worker.joinable()) return FALSE;
         switch (LOWORD(w)) {
+        case WR_QR: {
+            if (p->registered) return TRUE;
+            Invitation invitation;
+            if (readClipboardQR(window, invitation)) p->fillInvitation(invitation);
+            else p->text(WR_STATUS, L"Capturez uniquement le QR Windows avec Windows + Maj + S, puis cliquez sur Lire le QR copié.");
+            return TRUE;
+        }
         case WR_REPAIR:
         case WR_RESET: p->resetProfile(); return TRUE;
         case WR_SAVE: {

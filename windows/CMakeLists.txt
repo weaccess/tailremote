@@ -165,6 +165,18 @@ if(wr_length EQUAL 40 AND wr_revision MATCHES "^[0-9a-f]+$")
 endif()
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
 
+# Local QR decoding, pinned and linked statically into the WeRemote client.
+include(FetchContent)
+FetchContent_Declare(quirc
+  URL https://codeload.github.com/dlbeer/quirc/tar.gz/92ebeb5430247769c13c7836e6855fd75b75c850
+  URL_HASH SHA256=8a4e32f6bcc16486529080e1fcb77ebebb4c66d55da61829bd976f8f3521822b)
+FetchContent_MakeAvailable(quirc)
+add_library(weremote_qr STATIC
+  ${quirc_SOURCE_DIR}/lib/quirc.c ${quirc_SOURCE_DIR}/lib/decode.c
+  ${quirc_SOURCE_DIR}/lib/identify.c ${quirc_SOURCE_DIR}/lib/version_db.c)
+set_target_properties(weremote_qr PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(weremote_qr PUBLIC ${quirc_SOURCE_DIR}/lib)
+
 add_executable(TailRemote WIN32
   host/weremote/Main.cpp
   Packaging/Icon.rc
@@ -191,7 +203,7 @@ add_executable(TailRemote WIN32
 )
 tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
 target_include_directories(TailRemote PRIVATE host panel installer ../shared)
-target_link_libraries(TailRemote PRIVATE host comctl32 d2d1 dwrite uiautomationcore userenv)
+target_link_libraries(TailRemote PRIVATE host weremote_qr comctl32 d2d1 dwrite uiautomationcore userenv)
 
 add_executable(tailremote-cli host/cli/CliMain.c)
 tv_add_version_rc(tailremote-cli "TailRemote CLI" "tailremote" "tailremote.com")
@@ -242,6 +254,11 @@ if(TAILREMOTE_BUILD_TESTS)
   add_executable(test_transfer_path tests/test_transfer_path.cpp)
   target_include_directories(test_transfer_path PRIVATE host)
   add_test(NAME test_transfer_path COMMAND test_transfer_path)
+
+  add_executable(test_weremote_qr tests/test_weremote_qr.cpp ../shared/MiniQr.c)
+  set_target_properties(test_weremote_qr PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_link_libraries(test_weremote_qr PRIVATE weremote_qr)
+  add_test(NAME test_weremote_qr COMMAND test_weremote_qr)
 
   add_executable(test_miniqr tests/test_miniqr.cpp ../shared/MiniQr.c)
   set_target_properties(test_miniqr PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
