@@ -1,7 +1,7 @@
 #include "PanelInternal.h"
 #include "WeRemoteDialog.h"
 #include "WeRemoteIds.h"
-#include "WeRemoteInvitation.h"
+#include "weremote/Invitation.h"
 #include "weremote/Enrollment.h"
 #include "weremote/Control.h"
 #include "DirectNetwork.h"
@@ -14,7 +14,7 @@ constexpr UINT completed = WM_APP + 73;
 constexpr UINT_PTR heartbeat = 1;
 
 std::wstring field(HWND window, int id) {
-    wchar_t buffer[352]{};
+    wchar_t buffer[Invitation::maxSize+2]{};
     const int size = GetDlgItemTextW(window, id, buffer, ARRAYSIZE(buffer));
     std::wstring value(buffer, size);
     SecureZeroMemory(buffer, sizeof(buffer));
@@ -205,7 +205,7 @@ struct Dialog {
         result = {};
         registered = connected = password = false;
         wipeFields();
-        text(WR_SERVER, L"directory.remote.weaccess.pro");
+        text(WR_SERVER, L"");
         text(WR_CODE, L"");
         text(WR_STATUS, L"Inscription locale supprimée. Saisissez une nouvelle invitation.");
         render();
@@ -230,9 +230,8 @@ struct Dialog {
         RECT bounds{};
         GetClientRect(window, &bounds);
         MoveWindow(GetDlgItem(window, WR_STATUS), 0, pos.top, bounds.right, pos.bottom-pos.top, TRUE);
-        enable(WR_SERVER, !registered && idle);
         enable(WR_CODE, idle);
-        enable(WR_ENROLL, idle);
+        enable(WR_ENROLL, idle && !registered && GetWindowTextLengthW(GetDlgItem(window, WR_CODE)) > 0);
         visible(WR_QUIT, waiting);
         visible(WR_HINT, waiting);
         visible(WR_MESSAGE, registered);
@@ -290,43 +289,38 @@ struct Dialog {
             passcode.assign(token.begin(), token.end());
             pin = passcode;
         }
-        auto address = field(window, WR_SERVER);
-        auto code = field(window, WR_CODE);
+        Invitation invitation;
         if (action == Action::Enroll) {
-            if (code.starts_with(L"WR1|")) {
-                Invitation invitation;
-                if (!invitation.parse(code)) {
-                    text(WR_STATUS, L"Code d’inscription Windows incorrect ou incomplet.");
-                    return;
-                }
-                address = invitation.server;
-                SecureZeroMemory(code.data(), code.size() * sizeof(wchar_t));
-                code = std::move(invitation.code);
-            }
-            if (address.empty() || address.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:") != address.npos) {
-                text(WR_STATUS, L"Indiquez le serveur sans https://, par exemple directory.remote.weaccess.pro.");
+            // The read-only display is never used as enrollment input.
+            auto value = field(window, WR_CODE);
+            const bool valid = invitation.parse(value);
+            if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
+            if (!valid) {
+                text(WR_SERVER, L"");
+                text(WR_STATUS, L"Collez le code d’invitation complet depuis « Ajouter un poste ».");
                 return;
             }
-            if (code.size() != 64 || code.find_first_not_of(L"0123456789abcdef") != code.npos) {
-                text(WR_STATUS, L"Collez le code d’inscription depuis « Ajouter un poste ».");
-                return;
-            }
+            const auto& address = invitation.server;
             const auto prompt = L"Inscrire ce poste sur https://" + address +
                 L" ?\n\nVérifiez cette adresse auprès de votre administrateur. Ce serveur pourra demander une prise en main.";
             if (MessageBoxW(owner, prompt.c_str(), L"WeRemote · Vérifier le serveur",
                             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES ||
                 closing || registered || worker.joinable() || !IsWindow(window)) return;
             text(WR_CODE, L"");
+            text(WR_SERVER, address.c_str());
             text(WR_STATUS, L"Inscription en cours…");
         } else if (action == Action::Stop) {
             text(WR_STATUS, L"Arrêt en cours…");
         }
         // Only the UI thread accesses controls. It joins the worker before
         // consuming the result or releasing this window's state.
-        worker = std::thread([this, address, code, pin = std::move(pin), id = request, next]() mutable {
+        worker = std::thread([this, invitation = std::move(invitation), pin = std::move(pin), id = request, next]() mutable {
             result = next == Action::Enroll
-                ? enroll(std::string(address.begin(), address.end()), std::string(code.begin(), code.end()))
+                ? enroll(std::string(invitation.server.begin(), invitation.server.end()),
+                         std::string(invitation.code.begin(), invitation.code.end()))
                 : respond(next, id, pin);
+            if (!invitation.code.empty())
+                SecureZeroMemory(invitation.code.data(), invitation.code.size() * sizeof(wchar_t));
             SecureZeroMemory(pin.data(), pin.size() * sizeof(wchar_t));
             PostMessageW(window, completed, 0, 0);
         });
@@ -353,6 +347,7 @@ struct Dialog {
                            L"Autorisation supprimée. Le code unique reste disponible.");
         } else if (action == Action::Enroll) {
             registered = status == 201;
+            if (!registered) text(WR_SERVER, L"");
             text(WR_STATUS, registered ? L"Poste inscrit. Vous pouvez vous rendre disponible." :
                 status == 403 ? L"Code expiré, refusé ou déjà utilisé. Demandez un nouveau code." :
                 status == 409 ? L"Identité existante ou création de clé impossible." :
@@ -479,10 +474,10 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         p->registered = !server.empty();
         p->password = p->registered && hasPassword();
         for (int id : {WR_PASSWORD, WR_REPEAT}) SendDlgItemMessageW(window, id, EM_SETLIMITTEXT, 65, 0);
-        p->text(WR_SERVER, p->registered ? server.c_str() : L"directory.remote.weaccess.pro");
+        p->text(WR_SERVER, server.c_str());
         p->text(WR_STATUS, p->registered ? L"Poste déjà inscrit sur ce profil Windows." : L"Collez le code d’inscription. Le serveur sera renseigné automatiquement.");
         SendDlgItemMessageW(window, WR_SERVER, EM_SETLIMITTEXT, 260, 0);
-        SendDlgItemMessageW(window, WR_CODE, EM_SETLIMITTEXT, 350, 0);
+        SendDlgItemMessageW(window, WR_CODE, EM_SETLIMITTEXT, Invitation::maxSize+1, 0);
         SendDlgItemMessageW(window, WR_PIN, EM_SETLIMITTEXT, 6, 0);
         p->render();
         if (p->password && resumeAvailability()) p->start(Action::Available);
@@ -530,17 +525,15 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         if (LOWORD(w) == IDCANCEL) { PostMessageW(p->owner, WM_CLOSE, 0, 0); return TRUE; }
         if (LOWORD(w) == WR_CODE && HIWORD(w) == EN_CHANGE && !p->registered && !p->worker.joinable()) {
             auto value = field(window, WR_CODE);
-            const bool configured = value.starts_with(L"WR1|");
-            p->enable(WR_SERVER, !configured);
-            if (configured) {
-                Invitation invitation;
-                if (invitation.parse(value)) {
-                    p->text(WR_SERVER, invitation.server.c_str());
-                    SecureZeroMemory(invitation.code.data(), invitation.code.size() * sizeof(wchar_t));
-                    p->text(WR_STATUS, L"Serveur détecté. Vérifiez son adresse avant de confirmer l’inscription.");
-                }
-                else p->text(WR_STATUS, L"Invitation Windows incorrecte ou incomplète.");
-            }
+            Invitation invitation;
+            const bool valid = invitation.parse(value);
+            p->text(WR_SERVER, invitation.server.c_str());
+            p->enable(WR_ENROLL, valid && !p->closing);
+            if (valid) {
+                SecureZeroMemory(invitation.code.data(), invitation.code.size() * sizeof(wchar_t));
+                p->text(WR_STATUS, L"Vérifiez le serveur avant de confirmer l’inscription.");
+            } else p->text(WR_STATUS, value.empty() ? L"Collez le code d’invitation depuis « Ajouter un poste »."
+                                                      : L"Invitation Windows incorrecte ou incomplète.");
             if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
             return TRUE;
         }

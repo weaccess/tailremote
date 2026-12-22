@@ -84,7 +84,7 @@ void printHelp() {
         "\n"
         "Usage:\n"
         "  tailremote                         Open the TailRemote desktop window\n"
-        "  tailremote weremote enroll HOST[:PORT]   Register this Windows profile over HTTPS\n"
+        "  tailremote weremote enroll               Enter an invitation and confirm its HTTPS server\n"
         "  tailremote weremote online               Report presence until Ctrl+C\n"
         "  tailremote weremote forget               Remove this profile's local key\n"
         "  tailremote --help                  Show this help message\n"

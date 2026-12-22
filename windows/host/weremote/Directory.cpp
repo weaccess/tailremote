@@ -2,6 +2,7 @@
 #include "Lock.h"
 #include "Directory.h"
 #include "Enrollment.h"
+#include "Invitation.h"
 #include <windows.h>
 #include <wincrypt.h>
 #include <bcrypt.h>
@@ -218,18 +219,18 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
 
 // TailRemote.exe is a GUI process. Attaching the parent console doesn't
 // rebind the C runtime's stdin. Keep actual file/pipe redirection separate.
-bool readCode(std::string& code) {
+bool readCode(std::string& code, const char* prompt) {
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     const DWORD type = GetFileType(input);
     if (type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK) {
-        while (code.size() < 96) {
+        while (code.size() < Invitation::maxSize+8) {
             char ch{};
             DWORD n{};
             if (!ReadFile(input, &ch, 1, &n, nullptr)) {
                 if (GetLastError() == ERROR_BROKEN_PIPE) break;
                 return false;
             }
-            if (!n || ch == '\r' || ch == '\n') break;
+            if (!n || ch == '\n') break;
             code.push_back(ch);
         }
     } else {
@@ -244,9 +245,9 @@ bool readCode(std::string& code) {
             CloseHandle(console);
             return false;
         }
-        std::fputs("Code WeRemote (usage unique, saisie masquée) : ", stderr);
+        std::fputs(prompt, stderr);
         std::fflush(stderr);
-        wchar_t buf[96]{};
+        wchar_t buf[Invitation::maxSize+8]{};
         DWORD n{};
         const BOOL ok = ReadConsoleW(console, buf, ARRAYSIZE(buf), &n, nullptr);
         SetConsoleMode(console, mode);
@@ -257,9 +258,9 @@ bool readCode(std::string& code) {
             code.push_back(buf[i] < 128 ? char(buf[i]) : '?');
         SecureZeroMemory(buf, sizeof(buf));
     }
-    if (code.size() < 96) {
+    if (code.size() < Invitation::maxSize+8) {
         code.erase(0, code.find_first_not_of(" \t"));
-        if (!code.empty()) code.erase(code.find_last_not_of(" \t") + 1);
+        if (!code.empty()) code.erase(code.find_last_not_of(" \t\r") + 1);
     }
     return !code.empty();
 }
@@ -486,14 +487,19 @@ int directory(const std::vector<std::string>& args) {
         std::puts("Identité locale supprimée. Révoquez aussi le poste dans la console.");
         return 0;
     }
-    if (args.size() == 4 && args[2] == "enroll") {
-        if (!dest.parse(args[3])) return error("Adresse attendue : serveur[:port].");
-        std::fprintf(stderr, "Enregistrement de ce poste sur https://%s\n", args[3].c_str());
-        std::string code;
-        if (!readCode(code)) return error("Aucun code reçu. Vérifiez la console ou l’entrée standard.");
-        if (code.size() != 64 || code.find_first_not_of("0123456789abcdef") != code.npos)
-            return error("Code incorrect.");
-        auto status = enroll(args[3], code).status;
+    if (args.size() == 3 && args[2] == "enroll") {
+        std::string raw;
+        if (!readCode(raw, "Invitation WeRemote (saisie masquée) : ")) return error("Aucune invitation reçue.");
+        Invitation invitation;
+        const bool valid = invitation.parse(std::wstring(raw.begin(), raw.end()));
+        SecureZeroMemory(raw.data(), raw.size());
+        if (!valid) return error("Invitation incorrecte ou incomplète.");
+        std::string address(invitation.server.begin(), invitation.server.end()), answer;
+        std::fprintf(stderr, "Vérifiez le serveur https://%s avant l’inscription.\n", address.c_str());
+        if (!readCode(answer, "Tapez OUI pour inscrire ce poste : ") || answer != "OUI")
+            return error("Inscription annulée.");
+        const auto status = enroll(address, std::string(invitation.code.begin(), invitation.code.end())).status;
+        SecureZeroMemory(invitation.code.data(), invitation.code.size() * sizeof(wchar_t));
         if (status == 409) return error("Identité existante ou création impossible.");
         if (status != 201) {
             std::fprintf(stderr, "Échec de l’enregistrement (HTTP %lu).\n", status);
@@ -514,6 +520,6 @@ int directory(const std::vector<std::string>& args) {
             Sleep(15000);
         }
     }
-    return error("weremote enroll serveur[:port] | online | forget");
+    return error("weremote enroll | online | forget");
 }
 } // namespace tv::weremote
