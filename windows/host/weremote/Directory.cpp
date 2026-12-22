@@ -70,14 +70,17 @@ std::wstring grantId() {
 }
 
 bool forget() {
-    rememberAvailability(false);
-    RegDeleteKeyValueW(root, profile, L"Grant");
+    for (const auto* name : {L"AvailableGrant", L"Grant"}) {
+        const auto status = RegDeleteKeyValueW(root, profile, name);
+        if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND)
+            return false;
+    }
     HCRYPTPROV handle{};
     if (!CryptAcquireContextW(&handle, container, MS_ENH_RSA_AES_PROV_W,
                               PROV_RSA_AES, CRYPT_DELETEKEYSET | (machine ? CRYPT_MACHINE_KEYSET : 0)) &&
         GetLastError() != NTE_BAD_KEYSET) return false;
     auto result = RegDeleteKeyValueW(root, profile, L"Identity");
-    return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
+    return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND;
 }
 
 bool create(Cert& cert) {
@@ -371,6 +374,18 @@ void rememberAvailability(bool enabled) {
 
 bool hasPassword() { return !grantId().empty(); }
 
+bool profileUsesLock() {
+    if (machine || !lockEnabled()) return false;
+    Cert cert(nullptr, CertFreeCertificateContext);
+    Endpoint dest;
+    const auto parent = lockSetting(L"Parent");
+    return !parent.empty() && load(dest, cert) && parent == fingerprint(cert);
+}
+
+bool forgetProfile() {
+    return !machine && !profileUsesLock() && forget();
+}
+
 Result respond(Action action, const std::wstring& request, const std::wstring& pin) {
     Cert cert(nullptr, CertFreeCertificateContext);
     Endpoint dest;
@@ -465,7 +480,8 @@ int directory(const std::vector<std::string>& args) {
     Cert cert(nullptr, CertFreeCertificateContext);
     Endpoint dest;
     if (args.size() == 3 && args[2] == "forget") {
-        if (!forget()) return error("Suppression impossible.");
+        if (profileUsesLock()) return error("Désactivez d’abord le déverrouillage à distance.");
+        if (!forgetProfile()) return error("Suppression impossible.");
         std::puts("Identité locale supprimée. Révoquez aussi le poste dans la console.");
         return 0;
     }

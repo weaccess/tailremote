@@ -182,6 +182,34 @@ struct Dialog {
         text(WR_MESSAGE, L"");
     }
 
+    void resetProfile() {
+        if (online || closing || !request.empty() || worker.joinable() || sharing.joinable()) return;
+        if (profileUsesLock()) {
+            MessageBoxW(owner, L"Décochez d’abord le déverrouillage à distance dans la version installée de WeRemote.",
+                        L"WeRemote", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        if (MessageBoxW(owner,
+                L"Supprimer l’inscription de ce profil Windows, sa clé locale et son autorisation de mot de passe ?\n\n"
+                L"Révoquez aussi l’ancienne fiche dans la console. Vous devrez utiliser une nouvelle invitation.",
+                L"WeRemote · Réinitialiser", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+        if (online || closing || worker.joinable() || !IsWindow(window)) return;
+        if (!forgetProfile()) {
+            text(WR_STATUS, L"Réinitialisation impossible. Vérifiez le déverrouillage et les droits du profil.");
+            return;
+        }
+        KillTimer(window, heartbeat);
+        resetRequest();
+        result = {};
+        registered = connected = password = false;
+        wipeFields();
+        text(WR_SERVER, L"directory.remote.weaccess.pro");
+        text(WR_CODE, L"");
+        text(WR_STATUS, L"Inscription locale supprimée. Saisissez une nouvelle invitation.");
+        render();
+        SetFocus(GetDlgItem(window, WR_CODE));
+    }
+
     void render() {
         const bool idle = !worker.joinable() && !closing;
         const bool pending = online && !request.empty() && !accepted && !confirming;
@@ -189,6 +217,10 @@ struct Dialog {
         const bool waiting = online && request.empty();
         for (auto id : {WR_TITLE, WR_SERVER, WR_CODE_LABEL, WR_CODE, WR_ENROLL}) visible(id, !registered);
         visible(WR_ORG, registered);
+        visible(WR_RESET, configure);
+        visible(WR_REPAIR, !registered && result.status == 409);
+        enable(WR_RESET, configure && idle);
+        enable(WR_REPAIR, !registered && idle);
         RECT pos{0, registered ? 17L : 68L, 286, registered ? 38L : 99L};
         MapDialogRect(window, &pos);
         RECT bounds{};
@@ -314,7 +346,7 @@ struct Dialog {
         } else if (status == 401 || status == 403 || status == 404) {
             connected = online = false;
             resetRequest();
-            text(WR_STATUS, status == 404 ? L"Mettez à jour le contrôleur WeRemote." : L"Identité refusée, expirée ou révoquée.");
+            text(WR_STATUS, status == 404 ? L"Mettez à jour le contrôleur WeRemote." : L"Identité refusée ou révoquée. Réinitialisez avant de réinscrire ce poste.");
         } else if (status == 204 && !result.organization.empty()) {
             if (!online && password && !closing) rememberAvailability(true);
             connected = online = true;
@@ -475,6 +507,8 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         }
         if (HIWORD(w) != BN_CLICKED || p->closing || p->worker.joinable()) return FALSE;
         switch (LOWORD(w)) {
+        case WR_REPAIR:
+        case WR_RESET: p->resetProfile(); return TRUE;
         case WR_SAVE: {
             if (!p->registered || p->online) return TRUE;
             auto secret = field(window, WR_PASSWORD), repeat = field(window, WR_REPEAT);
