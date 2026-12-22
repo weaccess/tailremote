@@ -12,6 +12,7 @@ BEGIN
     LTEXT "Invitation", WR_CODE_LABEL, 0, 25, 70, 13
     EDITTEXT WR_CODE, 77, 22, 208, 16, ES_AUTOHSCROLL | ES_PASSWORD
     PUSHBUTTON "Inscrire ce poste", WR_ENROLL, 180, 44, 105, 19, BS_OWNERDRAW
+    PUSHBUTTON "Assistance ponctuelle", WR_GUEST, 0, 44, 128, 19, BS_OWNERDRAW
     PUSHBUTTON "Réinitialiser…", WR_REPAIR, 0, 44, 100, 19, BS_OWNERDRAW
     LTEXT "", WR_ORG, 0, 1, 193, 13, SS_NOPREFIX | SS_ENDELLIPSIS
     PUSHBUTTON "Réinitialiser…", WR_RESET, 196, 0, 89, 16, BS_OWNERDRAW
@@ -32,4 +33,18 @@ BEGIN
     PUSHBUTTON "Supprimer", WR_REMOVE, 184, 82, 101, 19, BS_OWNERDRAW
     LTEXT "Fermer la fenêtre garde ce poste disponible.", WR_HINT, 0, 79, 181, 26
     PUSHBUTTON "Quitter", WR_QUIT, 201, 80, 84, 19, BS_OWNERDRAW
+END
+
+WR_GUEST_DIALOG DIALOGEX 0, 0, 300, 149
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "WeRemote · Assistance ponctuelle"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", WR_TITLE, 12, 9, 276, 12, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "Organisation", WR_CODE_LABEL, 12, 29, 88, 14
+    EDITTEXT WR_ORG, 105, 26, 181, 17, ES_AUTOHSCROLL
+    LTEXT "Limité à une session, sans inscription. Laissez le champ vide si votre support ne précise pas d’organisation.", WR_STATUS, 12, 50, 276, 62, SS_NOPREFIX
+    CTEXT "", WR_PASSCODE, 12, 94, 276, 20, SS_NOPREFIX | NOT WS_VISIBLE
+    PUSHBUTTON "Annuler", IDCANCEL, 12, 119, 98, 21
+    PUSHBUTTON "Obtenir mon code", WR_ALLOW, 119, 119, 169, 21
 END

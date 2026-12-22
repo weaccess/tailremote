@@ -24,3 +24,5 @@
 #define WR_REMOVE 6126
 #define WR_RESET 6127
 #define WR_REPAIR 6128
+#define WR_GUEST 6129
+#define WR_GUEST_DIALOG 6130

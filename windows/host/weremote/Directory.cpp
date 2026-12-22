@@ -170,7 +170,7 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
     if (!request ||
         !WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)) ||
         !WinHttpSetOption(request.get(), WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
-                          const_cast<CERT_CONTEXT*>(cert.get()), sizeof(CERT_CONTEXT))) return 0;
+                          const_cast<CERT_CONTEXT*>(cert.get()), cert ? sizeof(CERT_CONTEXT) : 0)) return 0;
     char name[MAX_COMPUTERNAME_LENGTH + 1]{};
     DWORD len = 0;
     if (!code.empty()) {
@@ -200,7 +200,7 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
     }
     if (result && status == 204) {
         auto header = [&](const wchar_t* field) -> std::wstring {
-            wchar_t value[96]{};
+            wchar_t value[272]{};
             DWORD bytes = sizeof(value);
             if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CUSTOM, field, value, &bytes, nullptr)) return {};
             return std::wstring(value, bytes / sizeof(wchar_t));
@@ -210,6 +210,10 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
         result->control = header(L"X-WeRemote-Mode") == L"control";
         result->grant = header(L"X-WeRemote-Grant");
         result->state = header(L"X-WeRemote-State");
+        if (!cert) {
+            result->code = header(L"X-WeRemote-Code");
+            result->technician = header(L"X-WeRemote-Operator");
+        }
         if (machine && header(L"X-WeRemote-Access") != L"paired-v2") result->grant.clear();
     }
     return status;
@@ -304,27 +308,53 @@ bool createLockIdentity(const std::string& server, const std::wstring& parent) {
 
 void controlSocket(HINTERNET ws, std::atomic_bool& stop, Permissions permissions);
 
-void runControl(const std::wstring& id, std::atomic_bool& stop, Permissions permissions) {
+static bool guestToken(const std::wstring& token, size_t length) {
+    return token.size() == length && token.find_first_not_of(L"0123456789abcdef") == token.npos;
+}
+
+// Guest credentials live only in the attended dialog. Never read or create a
+// profile, password, lock service identity or availability lease here.
+Result guestRequest(const std::string& server, const std::wstring& org, const Result& session, bool cancel) {
     Endpoint dest;
-    Cert cert(nullptr, CertFreeCertificateContext);
-    if (id.size() != 32 || id.find_first_not_of(L"0123456789abcdef") != id.npos ||
-        !load(dest, cert) || stop) return;
+    if (machine || !dest.parse(server) || org.size() > 63 ||
+        org.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789-") != org.npos) return {400};
+    std::wstring headers = L"X-WeRemote-Guest: 1\r\n";
+    const wchar_t* path = L"/v1/guest/windows";
+    if (!session.request.empty()) {
+        if (!guestToken(session.request, 32) || !guestToken(session.grant, 64)) return {400};
+        headers += L"X-WeRemote-Request: " + session.request + L"\r\nX-WeRemote-Grant: " + session.grant + L"\r\n";
+        path = cancel ? L"/v1/guest/end" : L"/v1/guest/status";
+    } else if (cancel) return {400};
+    else if (!org.empty()) headers += L"X-WeRemote-Organization: " + org + L"\r\n";
+    Result out;
+    Cert none(nullptr, CertFreeCertificateContext);
+    out.status = send(dest, none, {}, path, headers, &out);
+    if (!cancel && out.status == 204 && session.request.empty() &&
+        (!guestToken(out.grant, 64) || !guestToken(out.request, 32) || out.organization.empty() ||
+         out.code.size() != 9 || out.code.find_first_not_of(L"0123456789") != out.code.npos)) out.status = 400;
+    return out;
+}
+
+static void connectControl(const Endpoint& dest, const Cert& cert, const std::wstring& id,
+                           const std::wstring& grant, std::atomic_bool& stop, Permissions permissions) {
+    if (!guestToken(id, 32) || stop || (!cert && !guestToken(grant, 64))) return;
     Http session(WinHttpOpen(L"TailRemote/WeRemote", WINHTTP_ACCESS_TYPE_NO_PROXY,
                              nullptr, nullptr, 0), WinHttpCloseHandle);
     if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 5000)) return;
     Http conn(WinHttpConnect(session.get(), dest.host.c_str(), dest.port, 0), WinHttpCloseHandle);
     if (!conn) return;
-    auto path = L"/v1/control/" + id;
+    auto path = (cert ? L"/v1/control/" : L"/v1/guest/control/") + id;
     // The process is per-monitor DPI aware. Share only the primary display
     // dimensions and only on the already approved connection.
-    const std::wstring display = L"X-WeRemote-Display: " + std::to_wstring(GetSystemMetrics(SM_CXSCREEN)) +
+    std::wstring display = L"X-WeRemote-Display: " + std::to_wstring(GetSystemMetrics(SM_CXSCREEN)) +
                                  L"x" + std::to_wstring(GetSystemMetrics(SM_CYSCREEN)) + L"\r\n";
+    if (!cert) display += L"X-WeRemote-Guest: 1\r\nX-WeRemote-Consent: screen-input\r\nX-WeRemote-Grant: " + grant + L"\r\n";
     Http req(WinHttpOpenRequest(conn.get(), L"GET", path.c_str(), nullptr, nullptr,
                                nullptr, WINHTTP_FLAG_SECURE), WinHttpCloseHandle);
     DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
     if (!req || !WinHttpSetOption(req.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof disabled) ||
         !WinHttpSetOption(req.get(), WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
-                          const_cast<CERT_CONTEXT*>(cert.get()), sizeof(CERT_CONTEXT)) ||
+                          const_cast<CERT_CONTEXT*>(cert.get()), cert ? sizeof(CERT_CONTEXT) : 0) ||
         !WinHttpSetOption(req.get(), WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0) || stop ||
         !WinHttpSendRequest(req.get(), display.c_str(), static_cast<DWORD>(display.size()), nullptr, 0, 0, 0) ||
         !WinHttpReceiveResponse(req.get(), nullptr) || stop) return;
@@ -332,6 +362,20 @@ void runControl(const std::wstring& id, std::atomic_bool& stop, Permissions perm
     if (!ws) return;
     req.reset();
     controlSocket(ws, stop, permissions);
+}
+
+void runControl(const std::wstring& id, std::atomic_bool& stop, Permissions permissions) {
+    Endpoint dest;
+    Cert cert(nullptr, CertFreeCertificateContext);
+    if (load(dest, cert)) connectControl(dest, cert, id, {}, stop, permissions);
+}
+
+void runGuest(const std::string& address, const std::wstring& id, const std::wstring& grant, std::atomic_bool& stop) {
+    Endpoint dest;
+    Cert none(nullptr, CertFreeCertificateContext);
+    bool locked = false;
+    if (machine || !dest.parse(address) || consoleLogon(locked).empty() || locked) return;
+    connectControl(dest, none, id, grant, stop, {false, false, 0, true});
 }
 
 std::wstring controller() {
