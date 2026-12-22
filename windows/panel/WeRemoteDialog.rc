@@ -12,11 +12,11 @@ BEGIN
     LTEXT "Invitation", WR_CODE_LABEL, 0, 25, 70, 13
     EDITTEXT WR_CODE, 77, 22, 208, 16, ES_AUTOHSCROLL | ES_PASSWORD
     PUSHBUTTON "Inscrire ce poste", WR_ENROLL, 180, 44, 105, 19, BS_OWNERDRAW
-    PUSHBUTTON "Assistance ponctuelle", WR_GUEST, 0, 44, 128, 19, BS_OWNERDRAW
     PUSHBUTTON "Réinitialiser…", WR_REPAIR, 0, 44, 100, 19, BS_OWNERDRAW
     LTEXT "", WR_ORG, 0, 1, 193, 13, SS_NOPREFIX | SS_ENDELLIPSIS
     PUSHBUTTON "Réinitialiser…", WR_RESET, 196, 0, 89, 16, BS_OWNERDRAW
     LTEXT "", WR_STATUS, 0, 17, 286, 21, SS_NOPREFIX
+    EDITTEXT WR_OPERATOR, 0, 17, 285, 17, ES_READONLY | ES_AUTOHSCROLL
     LTEXT "", WR_MESSAGE, 0, 38, 286, 23, SS_NOPREFIX
     LTEXT "Code de session", WR_PIN_LABEL, 0, 67, 65, 14
     EDITTEXT WR_PIN, 68, 64, 56, 17, ES_NUMBER | ES_AUTOHSCROLL
@@ -33,18 +33,4 @@ BEGIN
     PUSHBUTTON "Supprimer", WR_REMOVE, 184, 82, 101, 19, BS_OWNERDRAW
     LTEXT "Fermer la fenêtre garde ce poste disponible.", WR_HINT, 0, 79, 181, 26
     PUSHBUTTON "Quitter", WR_QUIT, 201, 80, 84, 19, BS_OWNERDRAW
-END
-
-WR_GUEST_DIALOG DIALOGEX 0, 0, 300, 149
-STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "WeRemote · Assistance ponctuelle"
-FONT 9, "Segoe UI"
-BEGIN
-    LTEXT "", WR_TITLE, 12, 9, 276, 12, SS_NOPREFIX | SS_ENDELLIPSIS
-    LTEXT "Entrez les huit chiffres donnés par votre technicien. N’acceptez aucune demande inattendue. Aucune image n’est partagée avant votre accord.", WR_STATUS, 12, 27, 276, 60, SS_NOPREFIX
-    EDITTEXT WR_CODE, 66, 75, 168, 22, ES_AUTOHSCROLL | ES_CENTER
-    PUSHBUTTON "Obtenir mon code", WR_GUEST, 90, 119, 96, 21
-    CTEXT "", WR_PASSCODE, 12, 90, 276, 22, SS_NOPREFIX
-    DEFPUSHBUTTON "Annuler", IDCANCEL, 12, 119, 72, 21
-    PUSHBUTTON "Vérifier le code", WR_ALLOW, 192, 119, 96, 21
 END

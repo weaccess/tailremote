@@ -10,9 +10,8 @@ struct Result {
     std::wstring state;
     std::wstring grant;
     bool control = false;
-    std::wstring code, technician;
+    std::wstring operatorEmail;
 };
-Result guestRequest(const std::string& server, const Result& session, bool cancel = false);
 std::wstring controller();
 bool hasPassword();
 bool profileUsesLock();

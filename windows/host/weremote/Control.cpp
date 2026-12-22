@@ -178,13 +178,7 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
 // blocked receive when the network fails. No connection is ever retried.
 void controlSocket(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     std::thread watchdog([&] {
-        ULONGLONG nextCheck = 0;
         while (!stop) {
-            if (permissions.guest && GetTickCount64() >= nextCheck) {
-                bool locked = false;
-                if (consoleLogon(locked).empty() || locked) break;
-                nextCheck = GetTickCount64() + 250;
-            }
             if (permissions.lockSession && (!lockedConsole(permissions.lockSession) || !lockEnabled())) break;
             Sleep(50);
         }

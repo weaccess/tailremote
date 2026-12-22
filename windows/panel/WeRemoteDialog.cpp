@@ -22,8 +22,6 @@ std::wstring field(HWND window, int id) {
     return value;
 }
 
-#include "GuestDialog.h"
-
 struct Dialog {
     HWND window{}, owner{};
     bool connected{}, password{}, automatic{};
@@ -179,6 +177,7 @@ struct Dialog {
         for (auto id : {WR_AUDIO, WR_CLIPBOARD}) CheckDlgButton(window, id, BST_UNCHECKED);
         control = false;
         request.clear();
+        text(WR_OPERATOR, L"");
         accepted = false;
         text(WR_PIN, L"");
         text(WR_MESSAGE, L"");
@@ -219,10 +218,10 @@ struct Dialog {
         const bool waiting = online && request.empty();
         for (auto id : {WR_TITLE, WR_SERVER, WR_CODE_LABEL, WR_CODE, WR_ENROLL}) visible(id, !registered);
         visible(WR_ORG, registered);
+        visible(WR_STATUS, request.empty());
+        visible(WR_OPERATOR, !request.empty());
         visible(WR_RESET, configure);
         visible(WR_REPAIR, !registered && result.status == 409);
-        visible(WR_GUEST, !registered && result.status != 409);
-        enable(WR_GUEST, !registered && idle);
         enable(WR_RESET, configure && idle);
         enable(WR_REPAIR, !registered && idle);
         RECT pos{0, registered ? 17L : 68L, 286, registered ? 38L : 99L};
@@ -359,7 +358,15 @@ struct Dialog {
             const bool fresh = request != result.request;
             if (fresh) {
                 resetRequest();
-                if (!result.request.empty() && !closing) { restore(); FlashWindow(owner, TRUE); }
+                if (!result.request.empty() && !closing) {
+                    // The controller binds the account to this request. Keep
+                    // the identity visible through code exchange and sharing.
+                    text(WR_OPERATOR, result.operatorEmail.empty() ?
+                        L"Identité indisponible · Vérifiez le contrôleur" :
+                        (L"Technicien : " + result.operatorEmail).c_str());
+                    restore();
+                    FlashWindow(owner, TRUE);
+                }
             }
             // A password grant is valid only on a fresh request while the
             // enrolled user has already enabled availability in this process.
@@ -511,19 +518,6 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         }
         if (HIWORD(w) != BN_CLICKED || p->closing || p->worker.joinable()) return FALSE;
         switch (LOWORD(w)) {
-        case WR_GUEST:
-            if (!p->registered && !p->online) {
-                auto host = field(window, WR_SERVER);
-                if (host.empty() || host.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:" ) != host.npos) {
-                    p->text(WR_STATUS, L"Vérifiez le serveur HTTPS.");
-                    return TRUE;
-                }
-                GuestDialog guest;
-                guest.address.assign(host.begin(),host.end());
-                DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(WR_GUEST_DIALOG), p->owner,
-                                GuestDialog::proc, reinterpret_cast<LPARAM>(&guest));
-            }
-            return TRUE;
         case WR_REPAIR:
         case WR_RESET: p->resetProfile(); return TRUE;
         case WR_SAVE: {
