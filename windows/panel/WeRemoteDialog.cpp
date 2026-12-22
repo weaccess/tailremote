@@ -373,7 +373,10 @@ struct Dialog {
         if (!online && !IsWindowVisible(owner)) restore();
         render();
         if (registered && action == Action::Enroll) SetFocus(owner);
-        if (online) SetTimer(window, heartbeat, confirming ? 1000 : 5000, nullptr);
+        // Do not pay a five-second polling interval before the first frame.
+        // Keep the slower renewal while sharing or on connection errors.
+        if (online) SetTimer(window, heartbeat,
+            !connected || accepted ? 5000 : confirming ? 250 : request.empty() ? 1000 : 2000, nullptr);
     }
 };
 

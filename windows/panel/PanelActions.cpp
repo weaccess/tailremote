@@ -1,5 +1,6 @@
 #include "BrowserSelect.h"
 #include "PanelState.h"
+#include "weremote/Lock.h"
 #include "Tailnet.h"
 #include "WinFs.h"
 
@@ -502,7 +503,27 @@ void activate(int id) {
     }
     switch (id) {
     case WrToggle: tv::weremote::toggle(); return;
-    case RemoteUnlock: return; // No service in the portable edition.
+    case RemoteUnlock: {
+        if (serviceBusy || !tv::weremote::installedCopy()) return;
+        wchar_t exe[MAX_PATH]{};
+        if (!GetModuleFileNameW(nullptr,exe,MAX_PATH)) return;
+        SHELLEXECUTEINFOW settings{sizeof(settings)};
+        settings.hwnd = window;
+        settings.fMask = SEE_MASK_NOCLOSEPROCESS;
+        settings.lpVerb = L"runas";
+        settings.lpFile = exe;
+        settings.lpParameters = L"--lock-settings";
+        settings.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&settings) || !settings.hProcess) return;
+        serviceBusy = true;
+        render();
+        std::thread([owner=window, child=settings.hProcess] {
+            WaitForSingleObject(child,INFINITE);
+            CloseHandle(child);
+            PostMessageW(owner,serviceDone,0,0);
+        }).detach();
+        return;
+    }
     case WinMinBtn: {
         ShowWindow(window, SW_MINIMIZE);
         return;

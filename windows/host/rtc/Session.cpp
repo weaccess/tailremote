@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "weremote/Lock.h"
 #include "media/TimerResolution.h"
 #include "Service.h"
 #include "TailHTTP.h"
@@ -154,6 +155,7 @@ void Session::onDataChannelOpenCb(void* ud, const char* label) {
 void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) {
     auto* self = static_cast<Session*>(ud);
     if (!data || len == 0 || self->closed_.load(std::memory_order_acquire)) return;
+    if (self->lockSession_ && !weremote::lockedConsole(self->lockSession_)) return;
     self->peerEventCount_.fetch_add(1, std::memory_order_relaxed);
     // WeRemote only negotiates mouse and keyboard (1..6). Native sessions
     // also support 2.4's Unicode text and magnification (7..8).
@@ -212,6 +214,7 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
         display_, stats, codec, h264Profile, fitPolicy, initialRate,
         [this](const EncodedPacket& p, uint32_t rtpTs90k) {
             if (!transport_ || !p.data || p.size == 0) return;
+            if (lockSession_ && !weremote::lockedConsole(lockSession_)) return;
             tailrtc_video_frame_t vf{};
             vf.codec = negotiatedCodec_;
             vf.data = p.data;

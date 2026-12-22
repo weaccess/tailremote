@@ -1,4 +1,5 @@
 #include "PanelState.h"
+#include "weremote/Lock.h"
 
 namespace panel_ui {
 
@@ -329,6 +330,8 @@ void updateTooltipText(int target, const std::wstring &tipText) {
 }
 
 void render(bool forceLayout) {
+    static const bool installed = tv::weremote::installedCopy();
+    if (installed) model.remoteUnlock = tv::weremote::lockEnabled();
     if (!window || !IsWindow(window))
         return;
 
@@ -347,7 +350,9 @@ void render(bool forceLayout) {
         set(RemoteUnlock, T(tv::i18n::Key::RemoteUnlockLabel));
         set(Login, T(tv::i18n::Key::LaunchAtLoginLabel));
         set(NoInterface, T(tv::i18n::Key::DirectStatusNoInterface));
-        updateTooltipText(RemoteUnlock, L"Indisponible dans la version portable. Le déverrouillage Windows nécessite un service installé.");
+        updateTooltipText(RemoteUnlock, installed ?
+            L"Configurer l’accès à l’écran verrouillé. Nécessite un administrateur et une inscription distincte." :
+            L"Indisponible dans la version portable. Le déverrouillage Windows nécessite un service installé.");
         updateTooltipText(DirPortPill, T(tv::i18n::Key::DirectPortTooltip));
         updateTooltipText(DirResetBtn, T(tv::i18n::Key::DirectRotateTooltip));
         needLayout = true;
@@ -566,7 +571,7 @@ void render(bool forceLayout) {
     }
 
     enableIfChanged(Login, !settingsBusy);
-    enableIfChanged(RemoteUnlock, false); // Portable edition has no privileged service.
+    enableIfChanged(RemoteUnlock, installed && !serviceBusy);
     if (!c.initialized || model.login != c.login) {
         c.login = model.login;
         invalidateControl(Login);

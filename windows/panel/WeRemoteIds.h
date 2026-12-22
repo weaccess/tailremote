@@ -22,3 +22,4 @@
 #define WR_REPEAT 6124
 #define WR_SAVE 6125
 #define WR_REMOVE 6126
+#define WR_LOCK 6130

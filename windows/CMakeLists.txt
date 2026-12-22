@@ -139,6 +139,7 @@ add_library(host STATIC
   host/Service.cpp
   host/weremote/Directory.cpp
   host/weremote/Control.cpp
+  host/weremote/Lock.cpp
   host/cli/Cli.cpp
   host/cli/CliStatus.cpp
   host/cli/CliService.cpp

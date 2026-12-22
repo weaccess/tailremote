@@ -1,4 +1,5 @@
 #include "Control.h"
+#include "Lock.h"
 #include "Directory.h"
 #include "Enrollment.h"
 #include <windows.h>
@@ -13,8 +14,12 @@
 
 namespace tv::weremote {
 namespace {
-constexpr wchar_t profile[] = L"Software\\WeRemote\\TailRemote";
-constexpr wchar_t container[] = L"WeRemote.TailRemote.Directory.v1";
+// Separate processes, key containers and trust domains. No user profile
+// material is ever migrated into the Windows service.
+bool machine = false;
+HKEY root = HKEY_CURRENT_USER;
+const wchar_t* profile = L"Software\\WeRemote\\TailRemote";
+const wchar_t* container = L"WeRemote.TailRemote.Directory.v1";
 using Cert = std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)>;
 using Http = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
 
@@ -49,6 +54,7 @@ CRYPT_KEY_PROV_INFO provider() {
     p.pwszProvName = const_cast<LPWSTR>(MS_ENH_RSA_AES_PROV_W);
     p.dwProvType = PROV_RSA_AES;
     p.dwKeySpec = AT_KEYEXCHANGE;
+    if (machine) p.dwFlags = CRYPT_MACHINE_KEYSET;
     return p;
 }
 
@@ -57,7 +63,7 @@ CRYPT_KEY_PROV_INFO provider() {
 std::wstring grantId() {
     wchar_t value[33]{};
     DWORD size = sizeof(value);
-    if (RegGetValueW(HKEY_CURRENT_USER, profile, L"Grant", RRF_RT_REG_SZ,
+    if (RegGetValueW(root, profile, L"Grant", RRF_RT_REG_SZ,
                      nullptr, value, &size) != ERROR_SUCCESS) return {};
     std::wstring id(value);
     return id.size() == 32 && id.find_first_not_of(L"0123456789abcdef") == id.npos ? id : L"";
@@ -65,19 +71,19 @@ std::wstring grantId() {
 
 bool forget() {
     rememberAvailability(false);
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"Grant");
+    RegDeleteKeyValueW(root, profile, L"Grant");
     HCRYPTPROV handle{};
     if (!CryptAcquireContextW(&handle, container, MS_ENH_RSA_AES_PROV_W,
-                              PROV_RSA_AES, CRYPT_DELETEKEYSET) &&
+                              PROV_RSA_AES, CRYPT_DELETEKEYSET | (machine ? CRYPT_MACHINE_KEYSET : 0)) &&
         GetLastError() != NTE_BAD_KEYSET) return false;
-    auto result = RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"Identity");
+    auto result = RegDeleteKeyValueW(root, profile, L"Identity");
     return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
 }
 
 bool create(Cert& cert) {
     HCRYPTPROV handle{};
     if (!CryptAcquireContextW(&handle, container, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES,
-                              CRYPT_NEWKEYSET)) return false;
+                              CRYPT_NEWKEYSET | (machine ? CRYPT_MACHINE_KEYSET : 0))) return false;
     HCRYPTKEY key{};
     BYTE subject[128]{};
     CERT_NAME_BLOB name{sizeof(subject), subject};
@@ -107,14 +113,14 @@ bool create(Cert& cert) {
 bool save(const std::string& address, const Cert& cert) {
     std::string record = address + "\n";
     record.append(reinterpret_cast<const char*>(cert->pbCertEncoded), cert->cbCertEncoded);
-    return RegSetKeyValueW(HKEY_CURRENT_USER, profile, L"Identity", REG_BINARY,
+    return RegSetKeyValueW(root, profile, L"Identity", REG_BINARY,
                            record.data(), DWORD(record.size())) == ERROR_SUCCESS;
 }
 
 bool load(Endpoint& dest, Cert& cert) {
     char buf[8192];
     DWORD size = sizeof(buf);
-    if (RegGetValueW(HKEY_CURRENT_USER, profile, L"Identity", RRF_RT_REG_BINARY,
+    if (RegGetValueW(root, profile, L"Identity", RRF_RT_REG_BINARY,
                      nullptr, buf, &size) != ERROR_SUCCESS) return false;
     std::string_view record(buf, size);
     auto sep = record.find('\n');
@@ -128,7 +134,9 @@ bool load(Endpoint& dest, Cert& cert) {
 
 DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
            const wchar_t* path, std::wstring headers = {}, Result* result = nullptr, std::string* password = nullptr) {
-    Http session(WinHttpOpen(L"TailRemote/WeRemote", WINHTTP_ACCESS_TYPE_NO_PROXY,
+    // A profile is fixed for the lifetime of the panel. Reuse its TLS
+    // connection pool across the short-lived heartbeat worker threads.
+    static Http session(WinHttpOpen(L"TailRemote/WeRemote", WINHTTP_ACCESS_TYPE_NO_PROXY,
                              nullptr, nullptr, 0), WinHttpCloseHandle);
     if (!session || !WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 5000)) return 0;
     Http conn(WinHttpConnect(session.get(), dest.host.c_str(), dest.port, 0), WinHttpCloseHandle);
@@ -149,6 +157,7 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
         headers.append(code.begin(), code.end());
         headers += L"\r\n";
     }
+    if (machine) headers += L"X-WeRemote-Access: locked-v1\r\n";
 #ifdef WEREMOTE_REVISION
     headers += L"X-WeRemote-Revision: " WEREMOTE_REVISION L"\r\n";
 #endif
@@ -178,6 +187,7 @@ DWORD send(const Endpoint& dest, const Cert& cert, std::string_view code,
         result->control = header(L"X-WeRemote-Mode") == L"control";
         result->grant = header(L"X-WeRemote-Grant");
         result->state = header(L"X-WeRemote-State");
+        if (machine && header(L"X-WeRemote-Access") != L"locked-v1") result->grant.clear();
     }
     return status;
 }
@@ -231,6 +241,14 @@ bool readCode(std::string& code) {
 }
 } // namespace
 
+void useLockIdentity() {
+    machine = true;
+    root = HKEY_LOCAL_MACHINE;
+    profile = lockProfile;
+    container = L"WeRemote.Lock.v1";
+}
+bool removeLockIdentity() { return machine && forget(); }
+
 void controlSocket(HINTERNET ws, std::atomic_bool& stop, Permissions permissions);
 
 void runControl(const std::wstring& id, std::atomic_bool& stop, Permissions permissions) {
@@ -280,7 +298,7 @@ Result enroll(const std::string& address, const std::string& code) {
         forget();
         return {500};
     }
-    auto status = send(dest, cert, code, L"/v1/enroll");
+    auto status = send(dest, cert, code, machine ? L"/v1/enroll-lock" : L"/v1/enroll");
     if (status != 201) forget();
     return {status};
 }
@@ -290,14 +308,14 @@ Result enroll(const std::string& address, const std::string& code) {
 bool resumeAvailability() {
     wchar_t value[33]{};
     DWORD size = sizeof(value);
-    return RegGetValueW(HKEY_CURRENT_USER, profile, L"AvailableGrant", RRF_RT_REG_SZ,
+    return RegGetValueW(root, profile, L"AvailableGrant", RRF_RT_REG_SZ,
                         nullptr, value, &size) == ERROR_SUCCESS && value[0] && grantId() == value;
 }
 
 void rememberAvailability(bool enabled) {
     const auto grant = enabled ? grantId() : std::wstring{};
-    if (grant.empty()) RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"AvailableGrant");
-    else RegSetKeyValueW(HKEY_CURRENT_USER, profile, L"AvailableGrant", REG_SZ,
+    if (grant.empty()) RegDeleteKeyValueW(root, profile, L"AvailableGrant");
+    else RegSetKeyValueW(root, profile, L"AvailableGrant", REG_SZ,
                          grant.c_str(), static_cast<DWORD>((grant.size() + 1) * sizeof(wchar_t)));
 }
 
@@ -312,7 +330,7 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
     if (action == Action::Password) {
         rememberAvailability(false);
         // Forget the previous local opt-in even when the network is down.
-        auto deleted = RegDeleteKeyValueW(HKEY_CURRENT_USER, profile, L"Grant");
+        auto deleted = RegDeleteKeyValueW(root, profile, L"Grant");
         if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND) return {500};
         Result out;
         std::string secret(pin.begin(), pin.end());
@@ -320,7 +338,7 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
         SecureZeroMemory(secret.data(), secret.size());
         if (out.status == 204 && !pin.empty()) {
             if (out.grant.size() != 32 || out.grant.find_first_not_of(L"0123456789abcdef") != out.grant.npos ||
-                RegSetKeyValueW(HKEY_CURRENT_USER, profile, L"Grant", REG_SZ,
+                RegSetKeyValueW(root, profile, L"Grant", REG_SZ,
                                 out.grant.c_str(), 33 * sizeof(wchar_t)) != ERROR_SUCCESS) return {500};
         }
         return out;

@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winhttp.h>
 #include "Control.h"
+#include "Lock.h"
 #include "VideoProfile.h"
 #include "rtc/Session.h"
 #include "Clipboard.h"
@@ -129,6 +130,7 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     const auto profile = takeVideoProfile(offer);
     ViewerCommands tools(permissions.clipboard);
     Session session(rtc, *primary, 30, profile.bitrate, true);
+    if (permissions.lockSession) session.limitToLockScreen(permissions.lockSession);
     session.restrictToInteractiveInput([&](std::string_view msg) { tools.enqueue(msg); });
     if (!session.valid() || !session.answer(offer, "127.0.0.1", false, answer, err, "auto",
             offer.find("H265/") != offer.npos ? "H265" : "H264", false,
@@ -176,7 +178,10 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
 // blocked receive when the network fails. No connection is ever retried.
 void controlSocket(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     std::thread watchdog([&] {
-        while (!stop) Sleep(50);
+        while (!stop) {
+            if (permissions.lockSession && (!lockedConsole(permissions.lockSession) || !lockEnabled())) break;
+            Sleep(50);
+        }
         stop = true;
         WinHttpCloseHandle(ws);
     });

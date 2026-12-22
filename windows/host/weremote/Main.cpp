@@ -2,6 +2,8 @@
 // tray, local API and discovery out of the launch path, including --tray
 // shortcuts left by an earlier release.
 #include "cli/Cli.h"
+#include "Service.h"
+#include "Lock.h"
 #include <windows.h>
 #include <string_view>
 
@@ -14,6 +16,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const auto args = tv::commandLineArgs();
     if (args.size() > 1) {
         const auto& cmd = args[1];
+        if (cmd == "--lock-service") return tv::weremote::installedCopy() ? tv::runService() : 2;
+        if (cmd == "--lock-host") return tv::weremote::lockHost();
+        if (cmd == "--lock-settings") return tv::weremote::configureLock(instance);
         if (cmd == "weremote" || cmd == "--help" || cmd == "-h" || cmd == "help") return tv::runCli(args, true);
         if (cmd != "--weremote" && cmd != "--panel" && cmd != "--tray") return 2;
     }

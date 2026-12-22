@@ -56,6 +56,7 @@ public:
     void restrictToInteractiveInput(std::function<void(std::string_view)> viewer) {
         viewer_ = std::move(viewer);
     }
+    void limitToLockScreen(DWORD session) { lockSession_ = session; }
     bool setViewerAudio(bool enabled);
     bool valid() const { return transport_ != nullptr; }
 
@@ -92,6 +93,7 @@ private:
     void startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy, bool hdr = false);
     void syncAudioLocked(bool wantAudio);
 
+    DWORD lockSession_ = 0;
     Rtc& rtc_;
     std::function<void(std::string_view)> viewer_;
     Display display_;

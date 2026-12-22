@@ -1,4 +1,5 @@
 #include "Service.h"
+#include "weremote/Lock.h"
 #include "SetupError.h"
 #include "media/DesktopSync.h"
 #include "Firewall.h"
@@ -18,14 +19,14 @@
 
 namespace tv {
 namespace {
-constexpr wchar_t kServiceName[] = L"TailRemote";
+constexpr wchar_t kServiceName[] = L"WeRemoteLock";
 constexpr wchar_t kServiceDisplay[] = L"TailRemote Remote Unlock Service";
 constexpr wchar_t kServiceDesc[] = L"Allows TailRemote to stream and unlock the Windows lock screen and UAC prompts.";
 constexpr wchar_t kServiceDeps[] = L"Tcpip\0";
 static_assert(sizeof(kServiceDeps) == 7 * sizeof(wchar_t));
-constexpr wchar_t kStopEventName[] = L"Global\\TailRemote.ServiceStop";
+constexpr wchar_t kStopEventName[] = L"Global\\WeRemote.Lock.Stop";
 constexpr wchar_t kSasEventName[] = L"Global\\TailRemote.SendSAS";
-constexpr wchar_t kServiceDiagKey[] = L"SOFTWARE\\TailRemote\\ServiceDiag";
+constexpr wchar_t kServiceDiagKey[] = L"SOFTWARE\\WeRemote\\ServiceDiag";
 
 struct ScHandle {
     SC_HANDLE h = nullptr;
@@ -65,7 +66,7 @@ DWORD WINAPI serviceControlHandler(DWORD control, DWORD eventType, LPVOID, LPVOI
     case SERVICE_CONTROL_SESSIONCHANGE:
         if (eventType == WTS_CONSOLE_CONNECT || eventType == WTS_CONSOLE_DISCONNECT ||
             eventType == WTS_SESSION_LOGON || eventType == WTS_SESSION_LOGOFF ||
-            eventType == WTS_SESSION_UNLOCK) {
+            eventType == WTS_SESSION_LOCK || eventType == WTS_SESSION_UNLOCK) {
             if (gSessionEvent) SetEvent(gSessionEvent);
         }
         return NO_ERROR;
@@ -101,7 +102,7 @@ HANDLE launchHostInSession(DWORD sessionId) {
         return nullptr;
 
     std::wstring dir = executableDirectory();
-    std::wstring cmd = L"\"" + fs::join(dir, L"TailRemote.exe") + L"\" --host";
+    std::wstring cmd = L"\"" + fs::join(dir, L"TailRemote.exe") + L"\" --lock-host";
     wchar_t desktop[] = L"winsta0\\default";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -221,62 +222,26 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
     }
 
     reportStatus(SERVICE_RUNNING);
-    ensureFirewallRules(fs::join(executableDirectory(), L"TailRemote.exe"));
-    WinHandle sasEvt{ensureSoftwareSasPolicy() ? createSystemOnlyEvent(kSasEventName) : nullptr};
-
+    // The MSI service never enables LAN, firewall rules or software SAS.
+    // The Windows lock screen is the only supported session for this host.
     HANDLE child = nullptr;
     DWORD childSession = 0xFFFFFFFF;
-    ULONGLONG lastSasMs = 0;
+    ULONGLONG retry = 0;
     while (WaitForSingleObject(stopEvt, 0) != WAIT_OBJECT_0) {
-        DWORD active = WTSGetActiveConsoleSessionId();
-        if (active != 0xFFFFFFFF && (!child || active != childSession)) {
+        const DWORD active = WTSGetActiveConsoleSessionId();
+        const bool allowed = weremote::lockEnabled() && weremote::lockedConsole(active);
+        if (child && (!allowed || active != childSession || WaitForSingleObject(child, 0) == WAIT_OBJECT_0)) {
             stopChild(child, childStopEvt);
-            ResetEvent(childStopEvt);
+            retry = GetTickCount64() + 2000;
+        }
+        if (!child && allowed && GetTickCount64() >= retry) {
             child = launchHostInSession(active);
-            childSession = child ? active : 0xFFFFFFFF;
+            childSession = active;
+            retry = GetTickCount64() + 5000;
         }
-        HANDLE waits[4]{};
-        DWORD count = 0;
-        const DWORD stopIdx = count++;
-        waits[stopIdx] = stopEvt;
-        const DWORD sessIdx = count++;
-        waits[sessIdx] = sessEvt;
-        DWORD sasIdx = 0xFFFFFFFF;
-        if (sasEvt) {
-            sasIdx = count++;
-            waits[sasIdx] = sasEvt;
-        }
-        DWORD childIdx = 0xFFFFFFFF;
-        if (child) {
-            childIdx = count++;
-            waits[childIdx] = child;
-        }
-        DWORD result = WaitForMultipleObjects(count, waits, FALSE, child ? 5000 : 1000);
-        if (result == WAIT_OBJECT_0 + stopIdx) break;
-        if (result == WAIT_OBJECT_0 + sessIdx) {
-            settings::refreshLocalKeyAcl();
-        }
-        if (sasIdx != 0xFFFFFFFF && result == WAIT_OBJECT_0 + sasIdx) {
-            const ULONGLONG now = GetTickCount64();
-            if (lastSasMs == 0 || now < lastSasMs || (now - lastSasMs) >= 500ULL) {
-                lastSasMs = now == 0 ? 1ULL : now;
-                invokeSendSas();
-            }
-            continue;
-        }
-        if (child && result == WAIT_OBJECT_0 + childIdx) {
-            DWORD exitCode = 0;
-            const bool hasExitCode = GetExitCodeProcess(child, &exitCode) != FALSE;
-            const DWORD queryErr = hasExitCode ? ERROR_SUCCESS : GetLastError();
-            const DWORD pid = GetProcessId(child);
-            logChildExit(pid, childSession, hasExitCode, exitCode, queryErr);
-            CloseHandle(child);
-            child = nullptr;
-            childSession = 0xFFFFFFFF;
-            if (WaitForSingleObject(stopEvt, 1000) == WAIT_OBJECT_0) break;
-        }
+        HANDLE waits[] = {stopEvt.h, sessEvt.h};
+        if (WaitForMultipleObjects(2, waits, FALSE, child ? 300 : 1500) == WAIT_OBJECT_0) break;
     }
-
     stopChild(child, childStopEvt);
     gServiceStop = nullptr;
     gSessionEvent = nullptr;

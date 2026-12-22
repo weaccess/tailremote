@@ -1,4 +1,5 @@
 #include "PanelState.h"
+#include "weremote/Lock.h"
 #include "WinFs.h"
 
 namespace panel_ui {
@@ -344,24 +345,8 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
         serviceBusy = false;
         if (!window || !IsWindow(w))
             return 0;
-        bool enabling = a != 0;
-        DWORD err = DWORD(b);
-        if (err == 0) {
-            wchar_t selfPath[MAX_PATH]{};
-            GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-            auto hostExe = tv::fs::join(tv::fs::parentPath(selfPath), L"TailRemote.exe");
-            if (tv::fs::exists(hostExe))
-                ShellExecuteW(nullptr, L"open", hostExe.c_str(), L"--tray", nullptr, SW_SHOWNORMAL);
-        }
-        model.remoteUnlock = serviceInstalled();
+        model.remoteUnlock = tv::weremote::lockEnabled();
         render();
-        if (err != 0 && err != ERROR_CANCELLED) {
-            MessageBoxW(window,
-                        T(enabling ? tv::i18n::Key::ErrEnableRemoteUnlock : tv::i18n::Key::ErrDisableRemoteUnlock)
-                            .c_str(),
-                        T(tv::i18n::Key::AppTitle).c_str(), MB_ICONWARNING);
-        }
-        refresh();
         return 0;
     }
     }
