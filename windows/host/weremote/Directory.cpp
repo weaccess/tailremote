@@ -106,7 +106,10 @@ bool create(Cert& cert) {
         ticks.QuadPart -= 300ULL * 10000000;
         ft = {ticks.LowPart, ticks.HighPart};
         FileTimeToSystemTime(&ft, &start);
-        cert.reset(CertCreateSelfSignCertificate(handle, &name, 0, &p, &alg, &start, nullptr, nullptr));
+        // RFC 5280 section 4.1.2.5: no scheduled expiry for the enrolled
+        // device or its paired lock service. The directory can revoke either.
+        SYSTEMTIME end{9999, 12, 0, 31, 23, 59, 59, 0};
+        cert.reset(CertCreateSelfSignCertificate(handle, &name, 0, &p, &alg, &start, &end, nullptr));
     }
     if (key) CryptDestroyKey(key);
     CryptReleaseContext(handle, 0);
@@ -513,7 +516,7 @@ int directory(const std::vector<std::string>& args) {
         std::puts("Présence WeRemote uniquement. Ctrl+C pour arrêter.");
         for (;;) {
             auto status = send(dest, cert, {}, L"/v1/presence");
-            if (status == 401 || status == 403) return error("Identité refusée, expirée ou révoquée.");
+            if (status == 401 || status == 403) return error("Identité refusée ou révoquée.");
             if (status != 204) std::fprintf(stderr, "Indisponible (HTTP %lu). Nouvel essai dans 15 s.\n", status);
             else std::puts("En ligne");
             std::fflush(stdout);
