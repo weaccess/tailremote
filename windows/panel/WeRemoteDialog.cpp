@@ -12,6 +12,7 @@ namespace {
 constexpr UINT trayMessage = WM_APP + 74;
 constexpr UINT completed = WM_APP + 73;
 constexpr UINT_PTR heartbeat = 1;
+constexpr UINT idlePollMs = 1000;
 
 std::wstring field(HWND window, int id) {
     wchar_t buffer[Invitation::maxSize+2]{};
@@ -30,8 +31,8 @@ struct Dialog {
         text(WR_PASSWORD, L"");
         text(WR_REPEAT, L"");
     }
-    bool registered{}, online{}, closing{}, accepted{};
-    std::wstring request;
+    bool registered{}, online{}, closing{}, accepted{}, stopAfterPoll{};
+    std::wstring request, organization;
     std::thread worker, sharing;
     std::atomic_bool stop{true};
     bool control{}, confirming{};
@@ -324,7 +325,9 @@ struct Dialog {
             SecureZeroMemory(pin.data(), pin.size() * sizeof(wchar_t));
             PostMessageW(window, completed, 0, 0);
         });
-        render();
+        // A background renewal leaves the idle panel usable. There is no
+        // visible transition until the directory reports a change.
+        if (next != Action::Available || !online || !request.empty()) render();
     }
 
     void close() {
@@ -339,7 +342,20 @@ struct Dialog {
     void finish() {
         if (!worker.joinable()) return;
         worker.join();
+        if (stopAfterPoll) {
+            // A local stop takes precedence even if this reply brought an
+            // approved request. Never apply the stale reply or restart polling.
+            stopAfterPoll = false;
+            start(Action::Stop);
+            return;
+        }
         const auto status = result.status;
+        if (action == Action::Available && online && connected && !closing && !dismissAfter &&
+            request.empty() && result.request.empty() && status == 204 && result.organization == organization) {
+            tray(true);
+            SetTimer(window, heartbeat, idlePollMs, nullptr);
+            return;
+        }
         if (action == Action::Password) {
             password = hasPassword();
             text(WR_STATUS, status != 204 ? L"Modification non confirmée. Vérifiez le contrôleur et réessayez." :
@@ -364,7 +380,8 @@ struct Dialog {
         } else if (status == 204 && !result.organization.empty()) {
             if (!online && password && !closing) rememberAvailability(true);
             connected = online = true;
-            text(WR_ORG, (L"Organisation : " + result.organization).c_str());
+            organization = result.organization;
+            text(WR_ORG, (L"Organisation : " + organization).c_str());
             text(WR_STATUS, L"En ligne · disponible pour les demandes.");
             const bool fresh = request != result.request;
             if (fresh) {
@@ -430,7 +447,7 @@ struct Dialog {
         // Do not pay a five-second polling interval before the first frame.
         // Keep the slower renewal while sharing or on connection errors.
         if (online) SetTimer(window, heartbeat,
-            !connected || accepted ? 5000 : confirming ? 250 : request.empty() ? 1000 : 2000, nullptr);
+            !connected || accepted ? 5000 : confirming ? 250 : request.empty() ? idlePollMs : 2000, nullptr);
     }
 };
 
@@ -604,10 +621,23 @@ bool enabled() { return page.online; }
 bool ready() { return page.online && page.connected; }
 bool locked() { return !page.request.empty(); }
 bool sharing() { return page.accepted && page.control && !page.stop; }
-bool canToggle() { return page.window && page.registered && !page.worker.joinable() && !page.closing; }
+bool canToggle() {
+    return page.window && page.registered && !page.closing && !page.stopAfterPoll &&
+           (!page.worker.joinable() || (page.online && page.action == Action::Available));
+}
 void toggle() {
     if (!canToggle()) return;
     if (page.online) rememberAvailability(false);
+    if (page.worker.joinable()) {
+        // Stop local control immediately, then serialize the withdrawal
+        // behind the in-flight renewal so it cannot put us back online.
+        page.stopAfterPoll = true;
+        page.stop = true;
+        page.clearPasscode();
+        page.text(WR_STATUS, L"Arrêt en cours…");
+        page.render();
+        return;
+    }
     page.start(page.online ? Action::Stop : Action::Available);
 }
 bool dismissPanel() {
