@@ -361,20 +361,36 @@ Result enroll(const std::string& address, const std::string& code) {
     return {status};
 }
 
-// Only resume a grant which the user explicitly made available on this
-// profile. Changing the password or disabling the switch cancels this choice.
-bool resumeAvailability() {
-    wchar_t value[33]{};
-    DWORD size = sizeof(value);
-    return RegGetValueW(root, profile, L"AvailableGrant", RRF_RT_REG_SZ,
-                        nullptr, value, &size) == ERROR_SUCCESS && value[0] && grantId() == value;
+// The user's switch belongs to a single enrollment and access mode. Keep
+// existing password grants compatible. An attended opt-in can never match
+// a grant or carry over to another certificate.
+static std::wstring availabilityId() {
+    if (machine) return {};
+    auto grant = grantId();
+    if (!grant.empty()) return grant;
+    Endpoint dest;
+    Cert cert(nullptr, CertFreeCertificateContext);
+    if (!load(dest, cert)) return {};
+    auto id = fingerprint(cert);
+    return id.empty() ? std::wstring{} : L"ask:" + id;
 }
 
-void rememberAvailability(bool enabled) {
-    const auto grant = enabled ? grantId() : std::wstring{};
-    if (grant.empty()) RegDeleteKeyValueW(root, profile, L"AvailableGrant");
-    else RegSetKeyValueW(root, profile, L"AvailableGrant", REG_SZ,
-                         grant.c_str(), static_cast<DWORD>((grant.size() + 1) * sizeof(wchar_t)));
+bool resumeAvailability() {
+    wchar_t value[69]{};
+    DWORD size = sizeof(value);
+    return RegGetValueW(root, profile, L"AvailableGrant", RRF_RT_REG_SZ,
+                        nullptr, value, &size) == ERROR_SUCCESS && value[0] && availabilityId() == value;
+}
+
+bool rememberAvailability(bool enabled) {
+    if (machine) return false;
+    if (!enabled) {
+        const auto status = RegDeleteKeyValueW(root, profile, L"AvailableGrant");
+        return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
+    }
+    const auto id = availabilityId();
+    return !id.empty() && RegSetKeyValueW(root, profile, L"AvailableGrant", REG_SZ, id.c_str(),
+        static_cast<DWORD>((id.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
 }
 
 bool hasPassword() { return !grantId().empty(); }
@@ -419,7 +435,7 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
         }
     }
     if (action == Action::Password) {
-        rememberAvailability(false);
+        if (!rememberAvailability(false)) return {500};
         // Forget the previous local opt-in even when the network is down.
         auto deleted = RegDeleteKeyValueW(root, profile, L"Grant");
         if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND) return {500};

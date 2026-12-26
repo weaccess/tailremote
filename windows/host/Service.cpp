@@ -102,13 +102,17 @@ HANDLE launchHostInSession(DWORD sessionId) {
         return nullptr;
 
     std::wstring dir = executableDirectory();
-    std::wstring cmd = L"\"" + fs::join(dir, L"TailRemote.exe") + L"\" --lock-host";
+    // Reuse the installed service image validated at startup.
+    wchar_t image[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, image, MAX_PATH);
+    if (!length || length >= MAX_PATH) return nullptr;
+    std::wstring cmd = L"\"" + std::wstring(image) + L"\" --lock-host";
     wchar_t desktop[] = L"winsta0\\default";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.lpDesktop = desktop;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessAsUserW(dupToken, nullptr, cmd.data(), nullptr, nullptr, FALSE,
+    if (!CreateProcessAsUserW(dupToken, image, cmd.data(), nullptr, nullptr, FALSE,
                               CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, nullptr, dir.c_str(), &si, &pi)) {
         return nullptr;
     }

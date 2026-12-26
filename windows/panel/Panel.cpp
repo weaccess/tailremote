@@ -1,5 +1,6 @@
 #include "PanelState.h"
 #include "Tailnet.h"
+#include "weremote/Lock.h"
 
 namespace panel_ui {
 
@@ -144,7 +145,7 @@ static LRESULT onCreate(HWND w) {
     resetRenderCache();
     hasFetched = false;
     fonts();
-    model.login = tv::weRemoteLaunchAtLogin();
+    model.login = tv::weRemoteLaunchAtLogin(tv::weremote::installedCopy());
     tv::weremote::mount(w);
     render(true);
     // Availability is driven by the authenticated directory heartbeat.
@@ -507,7 +508,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     auto w = CreateWindowExW(
-        0, mainClass, L"TailRemote",
+        0, mainClass, L"WeRemote",
         (WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX) | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, std::min<int>(initW, work.right - work.left),
         std::min<int>(initH, work.bottom - work.top), nullptr, nullptr, instance, nullptr);

@@ -8,6 +8,10 @@ else()
 endif()
 project(TailRemoteWindows VERSION ${TV_NUMERIC_VERSION} LANGUAGES C CXX RC)
 function(tv_add_version_rc target desc internal orig)
+  set(TV_PRODUCT_NAME "TailRemote")
+  if("${target}" STREQUAL "TailRemote")
+    set(TV_PRODUCT_NAME "WeRemote")
+  endif()
   set(TV_FILE_DESCRIPTION "${desc}")
   set(TV_INTERNAL_NAME "${internal}")
   set(TV_ORIGINAL_FILENAME "${orig}")
@@ -189,7 +193,7 @@ add_executable(TailRemote WIN32
   installer/LzmaBcj.c
   installer/TarUnpack.c
 )
-tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
+tv_add_version_rc(TailRemote "WeRemote" "WeRemote" "WeRemote.exe")
 target_include_directories(TailRemote PRIVATE host panel installer ../shared)
 target_link_libraries(TailRemote PRIVATE host comctl32 d2d1 dwrite uiautomationcore userenv)
 

@@ -17,7 +17,7 @@ bool hasPassword();
 bool profileUsesLock();
 bool forgetProfile();
 bool resumeAvailability();
-void rememberAvailability(bool enabled);
+bool rememberAvailability(bool enabled);
 Result enroll(const std::string& address, const std::string& code);
 Result respond(Action action, const std::wstring& request = {}, const std::wstring& pin = {});
 }

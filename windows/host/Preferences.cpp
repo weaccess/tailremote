@@ -84,9 +84,15 @@ bool launchAtLogin() {
     auto cmd = loginCommand();
     return !cmd.empty() && _wcsicmp(read(run, L"TailRemote").c_str(), cmd.c_str()) == 0;
 }
-bool weRemoteLaunchAtLogin() {
+bool weRemoteLaunchAtLogin(bool migrateInstalledPath) {
     auto cmd = weRemoteCommand();
-    return !cmd.empty() && _wcsicmp(read(run, L"WeRemote").c_str(), cmd.c_str()) == 0;
+    const auto saved = read(run, L"WeRemote");
+    if (cmd.empty() || saved.empty()) return false;
+    if (_wcsicmp(saved.c_str(), cmd.c_str()) == 0) return true;
+    // On the first launch after the MSI rename, carry over only an exact
+    // WeRemote opt-in for the old executable in this installation directory.
+    return migrateInstalledPath && _wcsicmp(saved.c_str(), loginCommand().c_str()) == 0 &&
+           setWeRemoteLaunchAtLogin(true);
 }
 bool setWeRemoteLaunchAtLogin(bool enabled) {
     if (!enabled) return weRemoteLaunchAtLogin() && removeValue(run, L"WeRemote");

@@ -31,7 +31,7 @@ struct Dialog {
         text(WR_PASSWORD, L"");
         text(WR_REPEAT, L"");
     }
-    bool registered{}, online{}, closing{}, accepted{}, stopAfterPoll{};
+    bool registered{}, online{}, closing{}, accepted{}, stopAfterPoll{}, saveFailed{};
     std::wstring request, organization;
     std::thread worker, sharing;
     std::atomic_bool stop{true};
@@ -49,7 +49,7 @@ struct Dialog {
     }
 
     void indicate(bool active) {
-        SetWindowTextW(owner, active ? L"TailRemote · Partage WeRemote en cours" : L"TailRemote");
+        SetWindowTextW(owner, active ? L"WeRemote · Partage en cours" : L"WeRemote");
         wcscpy_s(icon.szTip, active ? L"WeRemote · Partage en cours · Clic droit pour arrêter" :
                                       L"WeRemote · Disponibilité activée");
         if (inTray) Shell_NotifyIconW(NIM_MODIFY, &icon);
@@ -204,7 +204,7 @@ struct Dialog {
         KillTimer(window, heartbeat);
         resetRequest();
         result = {};
-        registered = connected = password = false;
+        registered = connected = password = saveFailed = false;
         wipeFields();
         text(WR_SERVER, L"");
         text(WR_CODE, L"");
@@ -243,10 +243,12 @@ struct Dialog {
         if (configure) {
             text(WR_ORG, (L"Annuaire · " + field(window, WR_SERVER)).c_str());
             text(WR_MESSAGE, password ?
-                L"Mot de passe enregistré. Activez la disponibilité pour la rétablir aussi à la prochaine ouverture de TailRemote." :
+                L"Mot de passe enregistré. Activez la disponibilité pour la rétablir aussi à la prochaine ouverture de WeRemote." :
                 L"Facultatif · Autoriser la prise en main sans confirmation locale. Utilisez 14 à 64 caractères ASCII, chiffres et lettres.");
             text(WR_SAVE, password ? L"Remplacer" : L"Autoriser l’accès");
         } else if (waiting) {
+            text(WR_HINT, saveFailed ? L"État non sauvegardé. Vérifiez les droits du profil Windows." :
+                L"Fermer garde la connexion. Le choix reste mémorisé.");
             text(WR_MESSAGE, password ?
                 L"Mot de passe actif. Disponibilité rétablie à la prochaine ouverture. Désactivez-la ici pour suspendre cet accès." :
                 L"Chaque prise en main nécessite votre accord et un code unique.");
@@ -327,7 +329,16 @@ struct Dialog {
         });
         // A background renewal leaves the idle panel usable. There is no
         // visible transition until the directory reports a change.
-        if (next != Action::Available || !online || !request.empty()) render();
+        if (next != Action::Available || !connected || !request.empty()) render();
+    }
+
+    void connectDirectory() {
+        // The switch reflects the user's choice. Only a successful reply
+        // marks the panel ready, including when Windows starts before Wi-Fi.
+        online = true;
+        connected = false;
+        text(WR_STATUS, L"Connexion à l’annuaire…");
+        start(Action::Available);
     }
 
     void close() {
@@ -372,13 +383,14 @@ struct Dialog {
         } else if (action == Action::Stop) {
             connected = online = false;
             resetRequest();
-            text(WR_STATUS, status == 204 ? L"Disponibilité arrêtée." : L"Arrêt local. La disponibilité expirera sur le serveur.");
+            text(WR_STATUS, saveFailed ? L"Arrêt local non mémorisé. Vérifiez les droits du profil Windows avant de rouvrir WeRemote." :
+                status == 204 ? L"Disponibilité arrêtée." : L"Arrêt local. La disponibilité expirera sur le serveur.");
         } else if (status == 401 || status == 403 || status == 404) {
+            if (action == Action::Available) rememberAvailability(false);
             connected = online = false;
             resetRequest();
             text(WR_STATUS, status == 404 ? L"Mettez à jour le contrôleur WeRemote." : L"Identité refusée ou révoquée. Réinitialisez avant de réinscrire ce poste.");
         } else if (status == 204 && !result.organization.empty()) {
-            if (!online && password && !closing) rememberAvailability(true);
             connected = online = true;
             organization = result.organization;
             text(WR_ORG, (L"Organisation : " + organization).c_str());
@@ -436,7 +448,8 @@ struct Dialog {
         } else {
             connected = false;
             resetRequest();
-            text(WR_STATUS, status == 409 ? L"Demande terminée ou code incorrect." : L"Échange impossible. Vérifiez la connexion HTTPS.");
+            text(WR_STATUS, status == 409 ? L"Demande terminée ou code incorrect." :
+                L"Annuaire inaccessible. Nouvelle tentative dans 5 secondes.");
         }
         if (closing) { close(); return; }
         if (dismissAfter) { dismissAfter = false; if (online) { render(); SetTimer(window, heartbeat, 5000, nullptr); dismiss(); return; } }
@@ -496,8 +509,8 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         SendDlgItemMessageW(window, WR_SERVER, EM_SETLIMITTEXT, 260, 0);
         SendDlgItemMessageW(window, WR_CODE, EM_SETLIMITTEXT, Invitation::maxSize+1, 0);
         SendDlgItemMessageW(window, WR_PIN, EM_SETLIMITTEXT, 6, 0);
-        p->render();
-        if (p->password && resumeAvailability()) p->start(Action::Available);
+        if (p->registered && resumeAvailability()) p->connectDirectory();
+        else p->render();
         return FALSE;
     }
     if (!p) return FALSE;
@@ -627,7 +640,12 @@ bool canToggle() {
 }
 void toggle() {
     if (!canToggle()) return;
-    if (page.online) rememberAvailability(false);
+    // Remember the switch, independently of closing or quitting the app.
+    page.saveFailed = !rememberAvailability(!page.online);
+    if (!page.online) {
+        page.connectDirectory();
+        return;
+    }
     if (page.worker.joinable()) {
         // Stop local control immediately, then serialize the withdrawal
         // behind the in-flight renewal so it cannot put us back online.
@@ -638,7 +656,7 @@ void toggle() {
         page.render();
         return;
     }
-    page.start(page.online ? Action::Stop : Action::Available);
+    page.start(Action::Stop);
 }
 bool dismissPanel() {
     if (!page.window || (!page.online && !page.worker.joinable())) return false;
