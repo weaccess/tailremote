@@ -75,7 +75,8 @@ Session::Session(Rtc& rtc, Display display, int fps, int maxBitrate, bool showCu
     cfg.mtu = 1200u;
     cfg.tailscale_only = 1;
 
-    transport_ = tailrtc_create(&cfg);
+    transport_ = rtc_.binding == Rtc::Binding::Loopback
+        ? tailrtc_create_loopback(&cfg) : tailrtc_create(&cfg);
     if (!transport_) {
         return;
     }

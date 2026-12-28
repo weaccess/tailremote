@@ -183,7 +183,19 @@ void tailrtc_free_resources(tailrtc_t *rtc)
     free(rtc);
 }
 
+static tailrtc_t *create_with_binding(const tailrtc_config_t *config, int loopback);
+
 tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
+{
+    return create_with_binding(config, 0);
+}
+
+tailrtc_t *tailrtc_create_loopback(const tailrtc_config_t *config)
+{
+    return create_with_binding(config, 1);
+}
+
+static tailrtc_t *create_with_binding(const tailrtc_config_t *config, int loopback)
 {
 #if defined(_WIN32)
     if (ensure_wsa_init() != 0) {
@@ -248,7 +260,7 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
     }
 
     int dual_stack = 0;
-    rtc->sock = socket(AF_INET6, SOCK_DGRAM, 0);
+    if (!loopback) rtc->sock = socket(AF_INET6, SOCK_DGRAM, 0);
     if (tailrtc_sock_is_valid(rtc->sock)) {
         int v6only = 0;
         if (tailrtc_setsockopt(rtc->sock, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only)) == 0) {
@@ -279,7 +291,7 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
         struct sockaddr_in bind4;
         memset(&bind4, 0, sizeof(bind4));
         bind4.sin_family = AF_INET;
-        bind4.sin_addr.s_addr = htonl(INADDR_ANY);
+        bind4.sin_addr.s_addr = htonl(loopback ? INADDR_LOOPBACK : INADDR_ANY);
         bind4.sin_port = 0;
         if (bind(rtc->sock, (struct sockaddr *)&bind4, sizeof(bind4)) != 0) {
             tailrtc_destroy(rtc);

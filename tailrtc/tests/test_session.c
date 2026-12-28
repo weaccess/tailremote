@@ -1,6 +1,6 @@
 #include "session/support.h"
 
-static void run_session_scenario(int destroy_inside_callback)
+static void run_session_scenario(int destroy_inside_callback, int loopback)
 {
     session_cb_state_t cb_state;
     memset(&cb_state, 0, sizeof(cb_state));
@@ -20,8 +20,14 @@ static void run_session_scenario(int destroy_inside_callback)
     cfg.max_bitrate_bps = 10000000u;
     cfg.mtu = 1200u;
 
-    tailrtc_t *rtc = tailrtc_create(&cfg);
+    tailrtc_t *rtc = loopback ? tailrtc_create_loopback(&cfg) : tailrtc_create(&cfg);
     CHECK(rtc != NULL);
+    if (loopback) {
+        struct sockaddr_in bound;
+        socklen_t len = sizeof(bound);
+        CHECK(getsockname(rtc->sock, (struct sockaddr *)&bound, &len) == 0);
+        CHECK(bound.sin_family == AF_INET && bound.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
+    }
     atomic_store(&cb_state.rtc_handle, rtc);
 
     uint16_t server_port = tailrtc_local_port(rtc);
@@ -495,10 +501,11 @@ int main(void)
     CHECK(tailrtc_srtp_global_init() == 0);
 
     /* Scenario 1: Normal teardown after peer DTLS close_notify + PLI + oversized DTLS guard */
-    run_session_scenario(0);
+    run_session_scenario(0, 0);
+    run_session_scenario(0, 1);
 
     /* Scenario 2: tailrtc_destroy called directly from inside I/O thread on_disconnected callback */
-    run_session_scenario(1);
+    run_session_scenario(1, 0);
 
     /* Scenario 3: Live loopback audio renegotiation (enable/disable), SRTP audio, and SCTP-over-DTLS DataChannel */
     run_m3_audio_renegotiation_and_dc_scenario();

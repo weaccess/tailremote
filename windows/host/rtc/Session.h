@@ -18,7 +18,10 @@
 
 namespace tv {
 struct Rtc {
+    enum class Binding { Default, Loopback };
     Rtc();
+    explicit Rtc(Binding mode) : binding(mode) {}
+    const Binding binding = Binding::Default;
     ~Rtc();
     Rtc(const Rtc&) = delete;
     Rtc& operator=(const Rtc&) = delete;

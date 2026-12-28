@@ -85,6 +85,8 @@ typedef struct tailrtc_stats_s {
  * fingerprint, and initializes pre-allocated 1500-byte packet slabs.
  */
 tailrtc_t *tailrtc_create(const tailrtc_config_t *config);
+/* Relay-only host: bind to 127.0.0.1 or fail. No wildcard/IPv6 fallback. */
+tailrtc_t *tailrtc_create_loopback(const tailrtc_config_t *config);
 
 /*
  * Stops the background I/O thread, closes the socket, and frees all resources.

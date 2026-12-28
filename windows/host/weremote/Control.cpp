@@ -126,7 +126,8 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     auto primary = std::find_if(screens.begin(), screens.end(),
         [](const Display& d) { return d.primary && !d.window; });
     if (primary == screens.end() || stop) return;
-    Rtc rtc;
+    // SDP alone cannot restrict the UDP listener to the local relay.
+    Rtc rtc(Rtc::Binding::Loopback);
     const auto profile = takeVideoProfile(offer);
     ViewerCommands tools(permissions.clipboard);
     Session session(rtc, *primary, 30, profile.bitrate, true);
@@ -145,9 +146,12 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     peer.sin_family = AF_INET;
     peer.sin_port = htons(static_cast<u_short>(port));
     peer.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sockaddr_in local = peer;
+    local.sin_port = 0;
     DWORD timeout = 150;
     if (udp.fd == INVALID_SOCKET ||
         setsockopt(udp.fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeout), sizeof timeout) ||
+        bind(udp.fd, reinterpret_cast<sockaddr*>(&local), sizeof local) ||
         connect(udp.fd, reinterpret_cast<sockaddr*>(&peer), sizeof peer) ||
         WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
                              answer.data(), static_cast<DWORD>(answer.size()))) return;
