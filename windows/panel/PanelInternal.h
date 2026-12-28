@@ -72,8 +72,9 @@ enum ID {
     TsOpenConsole = 31,
     TsCopyAiBtn = 32,
     DirCopyAiBtn = 33,
-    TsGetTailscale = 34,
-    TabWeRemote, WrToggle,
+    // Stable WeRemote UI Automation IDs, including the availability toggle.
+    TabWeRemote = 34, WrToggle = 35,
+    TsGetTailscale = 36,
     StatusLabel, SectionLabel, HostLabel, HintLabel, DirectTitle, DirectSubtitle, NoInterface,
     PeersTitle, EmptyLabel, FirstPeer
 };
