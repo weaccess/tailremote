@@ -132,7 +132,7 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     Session session(rtc, *primary, 30, profile.bitrate, true);
     if (permissions.lockSession) session.limitToLockScreen(permissions.lockSession);
     session.restrictToInteractiveInput([&](std::string_view msg) { tools.enqueue(msg); });
-    if (!session.valid() || !session.answer(offer, "127.0.0.1", false, answer, err, "auto",
+    if (!session.valid() || !session.answer(offer, {"127.0.0.1"}, false, answer, err, "auto",
             offer.find("H265/") != offer.npos ? "H265" : "H264", false,
             profile.hevcLevel, profile.width, profile.height) || stop) return;
     int port = localPort(answer);
