@@ -281,8 +281,7 @@ static std::wstring redactTokens(const std::wstring &input) {
 void copyAiPrompt(const std::wstring &context, const std::wstring &rawError, const std::wstring &status,
                   UINT timerId) {
     const bool isZh = (appliedLanguage == "zh-Hans" || appliedLanguage == "zh-Hant");
-    const std::wstring ver = tv::i18n::toWide(
-        model.updateCurrent.empty() ? tv::updater::currentVersion() : model.updateCurrent);
+    const std::wstring ver = tv::i18n::toWide(tv::updater::currentVersion());
     const std::wstring cleanCtx = redactTokens(context);
     const std::wstring cleanErr = redactTokens(rawError);
     const std::wstring cleanStatus = redactTokens(status);
@@ -546,19 +545,6 @@ void activate(int id) {
                               L", interfaces=" + std::to_wstring(model.directAddresses.size());
             copyAiPrompt(L"Direct Network (port " + std::to_wstring(model.directPort) + L")",
                          model.directError, st, 13);
-        }
-        return;
-    }
-    case FooterVersion: {
-        const bool isInFlight = dialogs.updateApplyBusy || model.updateState == "downloading" ||
-                                model.updateState == "verifying" || model.updateState == "installing";
-        if (isInFlight) return;
-        if (model.updateState == "available") {
-            startUpdateCheck(true);
-        } else if (model.updateState == "error") {
-            startUpdateInstall();
-        } else {
-            startUpdateCheck(true);
         }
         return;
     }

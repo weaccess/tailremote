@@ -17,7 +17,7 @@ std::wstring copiedPeerUrl;
 bool keyboardFocus = false;
 float tabAnim = 0;
 HWND tooltipHwnd = nullptr;
-bool startupShowVddGuide = false, startupManualCheck = false, startupSilentCheck = false;
+bool startupShowVddGuide = false;
 std::string appliedLanguage;
 std::optional<QrCode> directQr;
 std::wstring directQrText;
@@ -54,7 +54,7 @@ static std::vector<int> focusOrder() {
         if (idx < peers.size() && peerHasAction(peers[idx]))
             order.push_back(id);
     }
-    order.insert(order.end(), {FooterVersion, RemoteUnlock, Login});
+    order.insert(order.end(), {RemoteUnlock, Login});
     return order;
 }
 
@@ -334,7 +334,6 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         InvalidateRect(w, nullptr, FALSE);
         return 0;
     case WM_SETFOCUS:
-        startUpdateCheck(false);
         InvalidateRect(w, nullptr, FALSE);
         return 0;
     case WM_KILLFOCUS:
@@ -501,11 +500,7 @@ using namespace panel_ui;
 namespace tv {
 int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     openWeRemote = argStr == L"--weremote";
-    if (argStr.find(L"--check-updates-silent") != std::wstring_view::npos)
-        startupSilentCheck = true;
-    else if (argStr.find(L"--check-updates") != std::wstring_view::npos)
-        startupManualCheck = true;
-    else if (argStr.find(L"--show-vdd-guide") != std::wstring_view::npos)
+    if (argStr.find(L"--show-vdd-guide") != std::wstring_view::npos)
         startupShowVddGuide = true;
 
     std::wstring mutexName = panel::isIsolated()
@@ -520,10 +515,6 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
                 ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
                 SetForegroundWindow(existing);
                 if (openWeRemote) PostMessageW(existing, tv::weremote::openTab, 0, 0);
-                if (startupManualCheck)
-                    PostMessageW(existing, triggerManualUpdateCheck, 0, 0);
-                else if (startupSilentCheck)
-                    PostMessageW(existing, triggerSilentUpdateCheck, 0, 0);
             }
         }
         CloseHandle(mutex);

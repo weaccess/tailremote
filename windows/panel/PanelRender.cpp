@@ -450,39 +450,6 @@ void drawRotateIcon(float cx, float cy, COLORREF color) {
     theme.drawingTarget()->DrawLine(endPt, wing2, br.Get(), sw, st.Get());
 }
 
-void drawUpdateArrowCircle(float cx, float cy, float r, COLORREF circleColor, COLORREF arrowColor) {
-    auto cbr = makeBrush(circleColor);
-    theme.drawingTarget()->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), cbr.Get());
-    auto abr = makeBrush(arrowColor);
-    auto st = roundStroke();
-    float sw = std::max(1.4f, pxf(1.6f));
-    float halfH = r * 0.44f;
-    float wing = r * 0.36f;
-    theme.drawingTarget()->DrawLine(D2D1::Point2F(cx, cy + halfH), D2D1::Point2F(cx, cy - halfH), abr.Get(), sw, st.Get());
-    theme.drawingTarget()->DrawLine(D2D1::Point2F(cx - wing, cy - halfH + wing), D2D1::Point2F(cx, cy - halfH), abr.Get(), sw, st.Get());
-    theme.drawingTarget()->DrawLine(D2D1::Point2F(cx + wing, cy - halfH + wing), D2D1::Point2F(cx, cy - halfH), abr.Get(), sw, st.Get());
-}
-
-void drawUpdateProgressRing(float cx, float cy, float r, bool determinate, float progress, float spinDeg,
-                            COLORREF trackColor, COLORREF arcColor) {
-    float sw = std::max(1.8f, pxf(2.0f));
-    auto trackBr = makeBrush(trackColor, theme.darkMode ? 0.28f : 0.20f);
-    theme.drawingTarget()->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), trackBr.Get(), sw);
-
-    auto arcBr = makeBrush(arcColor);
-    auto st = roundStroke();
-    float startDeg = determinate ? -90.0f : (spinDeg - 90.0f);
-    float sweepDeg = determinate ? (360.0f * std::clamp(progress, 0.04f, 1.0f)) : 100.0f;
-    int steps = std::max(8, int(sweepDeg / 10.0f));
-    D2D1_POINT_2F prev{};
-    for (int i = 0; i <= steps; ++i) {
-        float ang = (startDeg + sweepDeg * (float(i) / float(steps))) * 3.14159265f / 180.0f;
-        D2D1_POINT_2F pt{cx + std::cos(ang) * r, cy + std::sin(ang) * r};
-        if (i > 0) theme.drawingTarget()->DrawLine(prev, pt, arcBr.Get(), sw, st.Get());
-        prev = pt;
-    }
-}
-
 void drawToggleSwitch(float x, float y, float w, float h, float t, bool hot, bool enabled) {
     t = std::clamp(t, 0.0f, 1.0f);
     float r = h * 0.5f;

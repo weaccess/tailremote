@@ -77,14 +77,6 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
         if (triggerRefresh)
             beginDiscovery();
     }
-    if (timer == 8) {
-        if (model.updateState == "verifying" || model.updateState == "installing") {
-            dialogs.updateSpinAngle = std::fmod(dialogs.updateSpinAngle + 12.0f, 360.0f);
-            invalidateControl(FooterVersion);
-        } else {
-            KillTimer(w, 8);
-        }
-    }
     if (timer == 7) {
         LARGE_INTEGER now{};
         QueryPerformanceCounter(&now);
@@ -120,11 +112,6 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
         if (startupShowVddGuide) {
             startupShowVddGuide = false;
             openVddDialog();
-        } else {
-            bool manual = startupManualCheck;
-            startupManualCheck = false;
-            startupSilentCheck = false;
-            startUpdateCheck(manual);
         }
     }
     return 0;
@@ -180,12 +167,6 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
         }
         return 0;
     }
-    case triggerManualUpdateCheck:
-        startUpdateCheck(true);
-        return 0;
-    case triggerSilentUpdateCheck:
-        startUpdateCheck(false);
-        return 0;
     case uiaActivateMsg: {
         if (b) {
             std::unique_ptr<std::wstring> dns(reinterpret_cast<std::wstring *>(b));
@@ -217,96 +198,6 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
             SetTimer(w, 14, UINT(nextExpiry - now + 50), nullptr);
         for (int id = FirstPeer; id < int(controls.size()); ++id)
             invalidateControl(id);
-        return 0;
-    }
-    case updateChecked: {
-        std::unique_ptr<tv::updater::CheckResult> res((tv::updater::CheckResult *)b);
-        updateCheckBusy = false;
-        const bool manual = a != 0;
-        const bool manualPending = dialogs.updateCheckManualPending;
-        dialogs.updateCheckManualPending = false;
-        if (!window || !IsWindow(w) || !res)
-            return 0;
-        if (!manual && manualPending) {
-            startUpdateCheck(true);
-            return 0;
-        }
-        if (!res->ok) {
-            if (manual && model.updateState == "available") {
-                promptAvailableUpdate();
-                return 0;
-            }
-            if (manual) {
-                auto body = tv::i18n::format(T(tv::i18n::Key::UpdateCheckFailedBodyFmt), L"{error}",
-                                             tv::i18n::toWide(res->error));
-                MessageBoxW(window, body.c_str(), T(tv::i18n::Key::UpdateCheckFailedTitle).c_str(), MB_ICONWARNING);
-            }
-            return 0;
-        }
-        if (res->updateAvailable) {
-            if (!res->info.urls.empty() && !res->info.sha256.empty()) {
-                dialogs.activeUpdateInfo = res->info;
-            } else {
-                dialogs.activeUpdateInfo.reset();
-            }
-            dialogs.activeUpdateCurrentVer = res->currentVersion;
-            if (!dialogs.updateApplyBusy && model.updateState != "downloading" &&
-                model.updateState != "verifying" && model.updateState != "installing") {
-                model.updateState = "available";
-                model.updateCurrent = res->currentVersion;
-                model.updateAvailable = res->info.version;
-                model.updateNotes = res->info.notes;
-                render();
-                if (manual) {
-                    promptAvailableUpdate();
-                }
-            }
-        } else {
-            dialogs.activeUpdateInfo.reset();
-            if (!dialogs.updateApplyBusy && model.updateState != "downloading" &&
-                model.updateState != "verifying" && model.updateState != "installing" &&
-                model.updateState != "idle") {
-                model.updateState = "idle";
-                model.updateAvailable.clear();
-                model.updateNotes.clear();
-                render();
-            }
-            if (manual) {
-                auto body = tv::i18n::format(T(tv::i18n::Key::UpdateUpToDateBodyFmt), L"{version}",
-                                             tv::i18n::toWide(res->currentVersion));
-                MessageBoxW(window, body.c_str(), T(tv::i18n::Key::UpdateUpToDateTitle).c_str(), MB_ICONINFORMATION);
-            }
-        }
-        return 0;
-    }
-    case updateStageMsg: {
-        if (!window || !IsWindow(w))
-            return 0;
-        auto st = static_cast<tv::updater::ApplyStage>(a);
-        if (st == tv::updater::ApplyStage::Downloading) {
-            model.updateState = "downloading";
-            if (b >= 0 && b <= 1000) model.updateProgress = double(b) / 1000.0;
-        } else if (st == tv::updater::ApplyStage::Verifying) {
-            model.updateState = "verifying";
-            model.updateProgress = 1.0;
-        } else {
-            model.updateState = "installing";
-            model.updateProgress = 1.0;
-        }
-        render();
-        return 0;
-    }
-    case updateApplied: {
-        std::unique_ptr<tv::updater::ApplyResult> res((tv::updater::ApplyResult *)b);
-        updateApplyBusy = false;
-        if (!window || !IsWindow(w))
-            return 0;
-        if (res && res->ok) {
-            DestroyWindow(window);
-            return 0;
-        }
-        model.updateState = "error";
-        render();
         return 0;
     }
     case fetched: {

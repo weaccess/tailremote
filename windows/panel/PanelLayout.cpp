@@ -341,11 +341,9 @@ void layout() {
     int gap = 16;
     int loginX = width - 20 - loginW;
     int unlockX = loginX - gap - unlockW;
-    const bool footerIconMode = dialogs.updateApplyBusy || model.updateState != "idle";
-    int verW = footerIconMode
-        ? 26
-        : std::clamp(int(std::ceil(measureTextWidth(controls[FooterVersion].text, fmtMono ? fmtMono.Get() : fmtSmall.Get()) / scaleF)) + 16,
-                     48, std::max(48, unlockX - 32));
+    const int verW = std::clamp(
+        int(std::ceil(measureTextWidth(controls[FooterVersion].text, fmtMono ? fmtMono.Get() : fmtSmall.Get()) / scaleF)) + 16,
+        48, std::max(48, unlockX - 32));
     put(FooterVersion, 20, height - 35, verW, 24);
     put(RemoteUnlock, unlockX, height - 35, unlockW, 24);
     put(Login, loginX, height - 35, loginW, 24);
@@ -384,10 +382,6 @@ struct RenderCache {
     bool httpsReq = false;
     bool tsNotInstalled = false;
     bool tsUnexpected = false;
-    bool footerIcon = false;
-    std::string updateState;
-    double updateProgress = 0.0;
-    std::wstring footerTooltip;
     bool login = false;
     bool remoteUnlock = false;
     bool fastPoll = false;
@@ -494,7 +488,6 @@ void render(bool forceLayout) {
 
     for (int id : {TabTailscale, TabDirect}) showIfChanged(id, false);
     for (int id : {RemoteUnlock, Login}) showIfChanged(id, true);
-    enableIfChanged(FooterVersion, false); // Upstream updates would replace this edition.
     const bool showTs = (shareTab == ShareTab::Tailscale);
     const bool httpsReq = isTailscaleHttpsRequired();
     const bool tsUnexpected = isTailscaleUnexpectedError();
@@ -621,44 +614,13 @@ void render(bool forceLayout) {
         needLayout = true;
     }
 
-    set(FooterVersion, L"v" + tv::i18n::toWide(tv::updater::currentVersion()));
-    const bool nextFooterIcon = dialogs.updateApplyBusy || model.updateState != "idle";
-    if (!c.initialized || nextFooterIcon != c.footerIcon) {
-        c.footerIcon = nextFooterIcon;
-        c.updateState = model.updateState;
-        c.updateProgress = model.updateProgress;
-        needLayout = true;
-    } else if (model.updateState != c.updateState || std::fabs(model.updateProgress - c.updateProgress) >= 0.005) {
-        c.updateState = model.updateState;
-        c.updateProgress = model.updateProgress;
-        invalidateControl(FooterVersion);
-    }
-
-    if (model.updateState == "verifying" || model.updateState == "installing") {
-        SetTimer(window, 8, 30, nullptr);
-    } else {
-        KillTimer(window, 8);
-    }
-
-    std::wstring footerTip;
-    if (model.updateState == "available" || model.updateState == "error") {
-        std::wstring ver = tv::i18n::toWide(model.updateAvailable.empty() && dialogs.activeUpdateInfo
-                                                ? dialogs.activeUpdateInfo->version
-                                                : model.updateAvailable);
-        footerTip = T(tv::i18n::Key::UpdateAvailableTitle);
-        if (!ver.empty()) footerTip += L" (v" + ver + L")";
-    } else if (model.updateState == "downloading") {
-        footerTip = T(tv::i18n::Key::UpdateDownloading);
-    } else if (model.updateState == "verifying") {
-        footerTip = T(tv::i18n::Key::UpdateVerifying);
-    } else if (model.updateState == "installing") {
-        footerTip = T(tv::i18n::Key::UpdateInstalling);
-    } else {
-        footerTip = T(tv::i18n::Key::UpdateCheckMenu);
-    }
-    if (!c.initialized || footerTip != c.footerTooltip) {
-        c.footerTooltip = footerTip;
-        updateTooltipText(FooterVersion, L"TailRemote · Édition WeRemote");
+    // The EXE and MSI share the WeRemote package version. Only the console
+    // distributes updates. Never consult the upstream host or manifest here.
+    if (!c.initialized) {
+        const auto version = L"v" + tv::i18n::toWide(tv::updater::currentVersion());
+        set(FooterVersion, version);
+        enableIfChanged(FooterVersion, false);
+        updateTooltipText(FooterVersion, L"WeRemote " + version);
     }
 
     enableIfChanged(Login, !settingsBusy);
@@ -695,26 +657,6 @@ void apply(Snapshot next) {
     }
     const bool tsWentOffline = !model.url.empty() && next.url.empty();
     const bool tsCameOnline = model.url.empty() && !next.url.empty();
-    if (next.reachable) {
-        if (next.updateState == "idle" && !dialogs.updateApplyBusy) {
-            dialogs.activeUpdateInfo.reset();
-        }
-        if (dialogs.updateApplyBusy && next.updateState == "idle") {
-            next.updateState = model.updateState;
-            next.updateProgress = model.updateProgress;
-            next.updateAvailable = model.updateAvailable;
-            next.updateNotes = model.updateNotes;
-            next.updateCurrent = model.updateCurrent;
-        }
-        if (!next.updateAvailable.empty()) {
-            dialogs.activeUpdateCurrentVer = next.updateCurrent.empty() ? tv::updater::currentVersion() : next.updateCurrent;
-        }
-    } else if (dialogs.activeUpdateInfo && next.updateState == "idle" && !dialogs.updateApplyBusy) {
-        next.updateState = "available";
-        next.updateAvailable = dialogs.activeUpdateInfo->version;
-        next.updateNotes = dialogs.activeUpdateInfo->notes;
-        next.updateCurrent = dialogs.activeUpdateCurrentVer;
-    }
     hasFetched = true;
     model = std::move(next);
     render();

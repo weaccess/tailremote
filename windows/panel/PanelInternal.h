@@ -47,10 +47,8 @@ constexpr wchar_t vddClass[] = L"TailRemote.VddDialog";
 
 
 constexpr UINT fetched = WM_APP + 1, discovered = WM_APP + 2, serviceDone = WM_APP + 3, directDone = WM_APP + 4,
-               updateChecked = WM_APP + 5, updateStageMsg = WM_APP + 6, updateApplied = WM_APP + 7,
                directToggleStepDone = WM_APP + 8, vddStageMsg = WM_APP + 9, vddInstallDone = WM_APP + 10,
-               triggerManualUpdateCheck = WM_APP + 20,
-               triggerSilentUpdateCheck = WM_APP + 21, uiaActivateMsg = WM_APP + 22,
+               uiaActivateMsg = WM_APP + 22,
                wakeDone = WM_APP + 23;
 
 enum ID {
@@ -127,12 +125,6 @@ struct DialogState {
     bool portHintError = false;
     bool portApplying = false;
 
-    std::optional<tv::updater::UpdateInfo> activeUpdateInfo;
-    std::string activeUpdateCurrentVer;
-    bool updateCheckBusy = false, updateApplyBusy = false, updatePromptOpen = false;
-    bool updateCheckManualPending = false;
-    float updateSpinAngle = 0.0f;
-
     HWND vddWindow = nullptr, vddStatusLbl = nullptr, vddInstallBtn = nullptr, vddCancelBtn = nullptr;
     bool vddBusy = false;
 };
@@ -180,9 +172,6 @@ void drawCheckIcon(float cx, float cy, COLORREF color);
 void drawArrowUpRight(float cx, float cy, COLORREF color);
 void drawCheckbox(float x, float y, float size, bool checked, bool hot, bool enabled);
 void drawRotateIcon(float cx, float cy, COLORREF color);
-void drawUpdateArrowCircle(float cx, float cy, float r, COLORREF circleColor, COLORREF arrowColor);
-void drawUpdateProgressRing(float cx, float cy, float r, bool determinate, float progress, float spinDeg,
-                            COLORREF trackColor, COLORREF arcColor);
 void drawToggleSwitch(float x, float y, float w, float h, float t, bool hot, bool enabled);
 void initThemeColors();
 void initThemeFonts();
@@ -203,8 +192,5 @@ void openPortPopover();
 void applyPortFromPopover();
 LRESULT CALLBACK vddProc(HWND w, UINT msg, WPARAM a, LPARAM b);
 void openVddDialog();
-void startUpdateCheck(bool manual);
-void promptAvailableUpdate();
-void startUpdateInstall();
 
 } // namespace panel_ui

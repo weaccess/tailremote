@@ -27,7 +27,7 @@ void refreshPeerPointerState();
 void activate(int id);
 void connectPeer(size_t i);
 void wakePeerAt(size_t i);
-extern bool startupShowVddGuide, startupManualCheck, startupSilentCheck;
+extern bool startupShowVddGuide;
 extern std::string appliedLanguage;
 extern std::optional<QrCode> directQr;
 extern std::wstring directQrText;
@@ -73,7 +73,6 @@ inline HWND &window = mainWindow;
 inline HWND &portWindow = dialogs.portWindow;
 inline HWND &vddWindow = dialogs.vddWindow, &vddStatusLbl = dialogs.vddStatusLbl,
             &vddInstallBtn = dialogs.vddInstallBtn, &vddCancelBtn = dialogs.vddCancelBtn;
-inline bool &updateCheckBusy = dialogs.updateCheckBusy, &updateApplyBusy = dialogs.updateApplyBusy;
 inline bool &vddBusy = dialogs.vddBusy, &portApplying = dialogs.portApplying;
 inline auto &fmtRegular = theme.fmtRegular, &fmtMedium = theme.fmtMedium, &fmtSemiBold = theme.fmtSemiBold,
             &fmtSmall = theme.fmtSmall, &fmtHost = theme.fmtHost, &fmtPeer = theme.fmtPeer,

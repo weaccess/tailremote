@@ -38,10 +38,6 @@ struct Snapshot {
     std::vector<DirectAddress> directAddresses;
     std::string language = tv::i18n::detectSystemLanguage();
     std::string deviceType = tv::deviceType();
-    std::string skippedUpdateVersion;
-    std::string updateState = "idle";
-    std::string updateCurrent, updateAvailable, updateNotes;
-    double updateProgress = 0.0;
     std::vector<std::string> controllingPeerIds;
 };
 inline uint16_t apiPort() {
@@ -133,7 +129,6 @@ inline Snapshot fetch(std::optional<bool> setting) {
     if (!statusDoc)
         return s;
     auto status = statusDoc.root();
-    s.skippedUpdateVersion = status.str("skippedUpdateVersion");
     s.name = wide(status.str("name"));
     if (auto dt = status.str("deviceType"); !dt.empty()) s.deviceType = std::move(dt);
     s.url = wide(status.str("url"));
@@ -161,13 +156,6 @@ inline Snapshot fetch(std::optional<bool> setting) {
             });
         });
     }
-    if (auto u = status["update"]; u.isObject()) {
-        s.updateCurrent = u.str("current");
-        s.updateState = u.str("state", "idle");
-        s.updateAvailable = u.str("available");
-        s.updateNotes = u.str("notes");
-        s.updateProgress = u.num("progress", 0.0);
-    }
     s.reachable = true;
     return s;
 }
@@ -182,46 +170,6 @@ inline std::optional<std::wstring> updateDirect(const std::string &payload) {
     if (!request(conn, L"/api/direct", payload, &err))
         return wide(err.empty() ? "host request failed" : err);
     return std::nullopt;
-}
-inline std::optional<tv::JsonDoc> fetchHostUpdateState() {
-    auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 1500, 1500, 1500, 3000);
-    if (!conn) return std::nullopt;
-    auto doc = request(conn, L"/api/status");
-    if (!doc) return std::nullopt;
-    return doc;
-}
-inline std::optional<tv::JsonDoc> requestHostUpdateCheck(bool manual, bool &hostReachable) {
-    hostReachable = false;
-    auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 5000, 20000);
-    if (!conn) return std::nullopt;
-    auto body = tv::MutJsonDoc::object();
-    body.root().set("manual", manual);
-    std::string err;
-    auto doc = request(conn, L"/api/update/check", body.dump(), &err);
-    if (!doc) {
-        if (err != "host unavailable") hostReachable = true;
-        return std::nullopt;
-    }
-    hostReachable = true;
-    return doc;
-}
-inline std::optional<tv::JsonDoc> startHostUpdateInstall(bool relaunchPanel, DWORD panelPid, bool &hostReachable) {
-    hostReachable = false;
-    auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 5000, 20000);
-    if (!conn) return std::nullopt;
-    auto body = tv::MutJsonDoc::object();
-    body.root()
-        .set("manual", true)
-        .set("relaunchPanel", relaunchPanel)
-        .set("panelPid", static_cast<uint64_t>(panelPid));
-    std::string err;
-    auto doc = request(conn, L"/api/update/install", body.dump(), &err);
-    if (!doc) {
-        if (err != "host unavailable") hostReachable = true;
-        return std::nullopt;
-    }
-    hostReachable = true;
-    return doc;
 }
 inline std::optional<std::vector<Peer>> discover(bool refresh = false) {
     const wchar_t *path = refresh ? L"/api/peers?refresh=1" : L"/api/peers";

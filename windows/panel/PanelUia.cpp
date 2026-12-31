@@ -88,6 +88,7 @@ std::wstring nameFor(int id) {
 }
 
 long controlTypeFor(int id) {
+    if (id == FooterVersion) return UIA_TextControlTypeId;
     if (id == TabTailscale || id == TabDirect || id == TabWeRemote) return UIA_TabItemControlTypeId;
     if (id == TsGetTailscale) return UIA_HyperlinkControlTypeId;
     if (isToggleId(id)) return UIA_CheckBoxControlTypeId;
@@ -263,7 +264,7 @@ public:
             *ppv = static_cast<IRawElementProviderSimple *>(this);
         } else if (riid == __uuidof(IRawElementProviderFragment)) {
             *ppv = static_cast<IRawElementProviderFragment *>(this);
-        } else if (riid == __uuidof(IInvokeProvider)) {
+        } else if (riid == __uuidof(IInvokeProvider) && staticId_ != FooterVersion) {
             *ppv = static_cast<IInvokeProvider *>(this);
         } else if (riid == __uuidof(IToggleProvider) && isToggleId(staticId_)) {
             *ppv = static_cast<IToggleProvider *>(this);
@@ -282,7 +283,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID patternId, IUnknown **pRetVal) override {
         if (!pRetVal) return E_POINTER;
-        if (patternId == UIA_InvokePatternId) {
+        if (patternId == UIA_InvokePatternId && staticId_ != FooterVersion) {
             *pRetVal = static_cast<IInvokeProvider *>(this);
             AddRef();
             return S_OK;

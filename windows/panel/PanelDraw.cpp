@@ -159,31 +159,8 @@ static void drawControl(int id) {
             rt->DrawLine(D2D1::Point2F(cx - r, cy), D2D1::Point2F(cx + r, cy), br.Get(), sw, st.Get());
         }
     } else if (id == FooterVersion) {
-        const bool isInFlight = dialogs.updateApplyBusy || model.updateState == "downloading" ||
-                                model.updateState == "verifying" || model.updateState == "installing";
-        const bool hasAvailable = !isInFlight && (model.updateState == "available" || model.updateState == "error");
-        if (isInFlight) {
-            bool det = (model.updateState == "downloading");
-            drawUpdateProgressRing(float(bw) * 0.5f, float(bh) * 0.5f, pxf(7.0f), det,
-                                   static_cast<float>(model.updateProgress), dialogs.updateSpinAngle,
-                                   muted, accent);
-        } else if (hasAvailable) {
-            if (hot || pressed) {
-                auto hbr = makeBrush(accent, pressed ? 0.20f : 0.12f);
-                rt->FillRoundedRectangle(
-                    D2D1::RoundedRect(D2D1::RectF(0.0f, pxf(1.0f), float(bw), float(bh) - pxf(1.0f)), pxf(6.0f), pxf(6.0f)),
-                    hbr.Get());
-            }
-            COLORREF circleCol = (model.updateState == "error") ? warnOrange : accent;
-            drawUpdateArrowCircle(float(bw) * 0.5f, float(bh) * 0.5f, pxf(8.0f), circleCol, accentText);
-        } else {
-            if (hot || pressed) {
-                fillRoundRect(0.0f, pxf(1.0f), float(bw), float(bh) - pxf(2.0f), pxf(6.0f), pressed ? tint : btnHover,
-                              line, 0.0f, 0.0f);
-            }
-            auto *tf = fmtMono ? fmtMono.Get() : fmtSmall.Get();
-            drawText(controls[FooterVersion].text, tf, pxf(6.0f), 0.0f, float(bw) - pxf(12.0f), float(bh), hot ? ink : muted);
-        }
+        auto *tf = fmtMono ? fmtMono.Get() : fmtSmall.Get();
+        drawText(controls[FooterVersion].text, tf, pxf(6.0f), 0.0f, float(bw) - pxf(12.0f), float(bh), muted);
     } else if (id == Login || id == RemoteUnlock) {
         bool checked = id == Login ? model.login : model.remoteUnlock;
         float cbSize = pxf(15.0f);
