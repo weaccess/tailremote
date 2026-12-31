@@ -71,7 +71,7 @@ std::wstring grantId() {
 }
 
 bool forget() {
-    for (const auto* name : {L"AvailableGrant", L"Grant"}) {
+    for (const auto* name : {L"AvailableGrant", L"PasswordSharing", L"Grant"}) {
         const auto status = RegDeleteKeyValueW(root, profile, name);
         if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND)
             return false;
@@ -395,6 +395,29 @@ bool rememberAvailability(bool enabled) {
 
 bool hasPassword() { return !grantId().empty(); }
 
+// One atomic value in the user profile. The two bits apply only to the
+// password configuration that was active when the user chose them.
+Permissions passwordSharing(const std::wstring& authorizedGrant) {
+    if (machine) return {};
+    const auto grant = grantId();
+    if (grant.empty() || (!authorizedGrant.empty() && authorizedGrant != grant)) return {};
+    wchar_t value[36]{}; // 32 hex characters, colon, audio, text, terminator
+    DWORD size = sizeof(value);
+    if (RegGetValueW(root, profile, L"PasswordSharing", RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS ||
+        size != sizeof(value) || !std::wstring_view(value).starts_with(grant + L":") ||
+        (value[33] != L'0' && value[33] != L'1') || (value[34] != L'0' && value[34] != L'1')) return {};
+    return {value[33] == L'1', value[34] == L'1'};
+}
+
+bool rememberPasswordSharing(bool audio, bool clipboard) {
+    if (machine) return false;
+    const auto grant = grantId();
+    if (grant.empty()) return false;
+    const auto value = grant + L":" + (audio ? L"1" : L"0") + (clipboard ? L"1" : L"0");
+    return RegSetKeyValueW(root, profile, L"PasswordSharing", REG_SZ, value.c_str(),
+                           static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+}
+
 bool profileUsesLock() {
     if (machine || !lockEnabled()) return false;
     Cert cert(nullptr, CertFreeCertificateContext);
@@ -437,7 +460,9 @@ Result respond(Action action, const std::wstring& request, const std::wstring& p
     if (action == Action::Password) {
         if (!rememberAvailability(false)) return {500};
         // Forget the previous local opt-in even when the network is down.
-        auto deleted = RegDeleteKeyValueW(root, profile, L"Grant");
+        auto deleted = RegDeleteKeyValueW(root, profile, L"PasswordSharing");
+        if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND) return {500};
+        deleted = RegDeleteKeyValueW(root, profile, L"Grant");
         if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND) return {500};
         Result out;
         std::string secret(pin.begin(), pin.end());

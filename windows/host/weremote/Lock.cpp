@@ -62,20 +62,30 @@ std::wstring consoleLogon(bool& locked) {
     return id;
 }
 
-bool lockedConsole(DWORD session) {
-    // The supervisor runs in session zero. Its child and the interactive
-    // panel additionally bind each request to the same physical logon.
-    if (!session || session==0xffffffff || session!=WTSGetActiveConsoleSessionId()) return false;
+static bool sessionState(DWORD session, LONG expected) {
     LPWSTR raw=nullptr;
     DWORD bytes=0;
     if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE,session,WTSSessionInfoEx,&raw,&bytes) || !raw) return false;
     const auto* info=reinterpret_cast<const WTSINFOEXW*>(raw);
-    const bool locked=bytes>=sizeof(*info) && info->Level==1 &&
+    const bool matches=bytes>=sizeof(*info) && info->Level==1 &&
         info->Data.WTSInfoExLevel1.SessionState==WTSActive &&
         info->Data.WTSInfoExLevel1.UserName[0] &&
-        info->Data.WTSInfoExLevel1.SessionFlags==WTS_SESSIONSTATE_LOCK;
+        info->Data.WTSInfoExLevel1.SessionFlags==expected;
     WTSFreeMemory(raw);
-    return locked;
+    return matches;
+}
+
+bool lockedConsole(DWORD session) {
+    // The supervisor runs in session zero. Its child and the interactive
+    // panel additionally bind each request to the same physical logon.
+    return session && session!=0xffffffff && session==WTSGetActiveConsoleSessionId() &&
+        sessionState(session,WTS_SESSIONSTATE_LOCK);
+}
+
+bool unlockedDesktop() {
+    DWORD session=0;
+    return ProcessIdToSessionId(GetCurrentProcessId(),&session) && session &&
+        sessionState(session,WTS_SESSIONSTATE_UNLOCK);
 }
 
 int configureLock(const std::string& server, const std::string& parent) {

@@ -195,9 +195,15 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
 // Takes ownership of the upgraded socket. A local stop also interrupts a
 // blocked receive when the network fails. No connection is ever retried.
 void controlSocket(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
+    // Never start optional sharing on the lock host. If the desktop locks
+    // mid-session, stop here without waiting for the next directory poll.
+    if (permissions.lockSession || ((permissions.audio || permissions.clipboard) && !unlockedDesktop())) {
+        permissions.audio = permissions.clipboard = false;
+    }
     std::thread watchdog([&] {
         while (!stop) {
             if (permissions.lockSession && (!lockedConsole(permissions.lockSession) || !lockEnabled())) break;
+            if ((permissions.audio || permissions.clipboard) && !unlockedDesktop()) break;
             Sleep(50);
         }
         stop = true;

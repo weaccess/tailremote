@@ -213,6 +213,17 @@ struct Dialog {
         SetFocus(GetDlgItem(window, WR_CODE));
     }
 
+    bool canSetSharing() const {
+        return registered && password && online && connected && request.empty() && !sharing.joinable() &&
+               !closing && !stopAfterPoll && (!worker.joinable() || action == Action::Available);
+    }
+
+    void showSharing() {
+        const auto saved = passwordSharing();
+        CheckDlgButton(window, WR_PASSWORD_AUDIO, saved.audio ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(window, WR_PASSWORD_CLIPBOARD, saved.clipboard ? BST_CHECKED : BST_UNCHECKED);
+    }
+
     void render() {
         const bool idle = !worker.joinable() && !closing;
         const bool pending = online && !request.empty() && !accepted && !confirming;
@@ -235,6 +246,11 @@ struct Dialog {
         enable(WR_ENROLL, idle && !registered && GetWindowTextLengthW(GetDlgItem(window, WR_CODE)) > 0);
         visible(WR_QUIT, waiting);
         visible(WR_HINT, waiting);
+        if (waiting && password) showSharing();
+        for (auto id : {WR_PASSWORD_AUDIO, WR_PASSWORD_CLIPBOARD}) {
+            visible(id, waiting && password);
+            enable(id, canSetSharing());
+        }
         visible(WR_MESSAGE, registered);
         for (auto id : {WR_LABEL, WR_PASSWORD, WR_AGAIN, WR_REPEAT, WR_SAVE, WR_REMOVE}) {
             visible(id, configure && (id != WR_REMOVE || password));
@@ -243,19 +259,19 @@ struct Dialog {
         if (configure) {
             text(WR_ORG, (L"Annuaire · " + field(window, WR_SERVER)).c_str());
             text(WR_MESSAGE, password ?
-                L"Mot de passe enregistré. Activez la disponibilité pour la rétablir aussi à la prochaine ouverture de WeRemote." :
+                L"Mot de passe enregistré. Activez la disponibilité pour choisir le partage du son et du presse-papiers." :
                 L"Facultatif · Autoriser la prise en main sans confirmation locale. Utilisez 14 à 64 caractères ASCII, chiffres et lettres.");
             text(WR_SAVE, password ? L"Remplacer" : L"Autoriser l’accès");
         } else if (waiting) {
             text(WR_HINT, saveFailed ? L"État non sauvegardé. Vérifiez les droits du profil Windows." :
                 L"Fermer garde la connexion. Le choix reste mémorisé.");
             text(WR_MESSAGE, password ?
-                L"Mot de passe actif. Disponibilité rétablie à la prochaine ouverture. Désactivez-la ici pour suspendre cet accès." :
+                L"Mot de passe actif. Les options cochées seront autorisées pour chaque accès par mot de passe au bureau déverrouillé." :
                 L"Chaque prise en main nécessite votre accord et un code unique.");
         }
         panel_ui::render(true);
         for (auto id : {WR_AUDIO, WR_CLIPBOARD}) {
-            visible(id, control && !automatic && !request.empty());
+            visible(id, control && !request.empty());
             enable(id, pending && idle);
         }
         visible(WR_PIN, pending && !control);
@@ -418,6 +434,13 @@ struct Dialog {
             request = result.request;
             control = result.control;
             accepted = !request.empty() && result.state == L"approved";
+            if (automatic && fresh) {
+                // Capture local choices once, only after validation of this grant.
+                // The disabled session checkboxes never edit the saved settings.
+                granted = passwordSharing(result.grant);
+                CheckDlgButton(window, WR_AUDIO, granted.audio ? BST_CHECKED : BST_UNCHECKED);
+                CheckDlgButton(window, WR_CLIPBOARD, granted.clipboard ? BST_CHECKED : BST_UNCHECKED);
+            }
             if (control && result.state == L"confirming") {
                 if (action == Action::Share && !passcode.empty() && !closing && !dismissAfter) {
                     confirming = true;
@@ -569,6 +592,17 @@ INT_PTR CALLBACK dialogProc(HWND window, UINT msg, WPARAM w, LPARAM l) {
         }
         if (LOWORD(w) == WR_PIN && HIWORD(w) == EN_CHANGE) {
             p->enable(WR_ALLOW, !p->worker.joinable() && GetWindowTextLengthW(GetDlgItem(window, WR_PIN)) == 6);
+            return TRUE;
+        }
+        // A background presence renewal must not lose a local click. Never
+        // change permissions during an incoming request or an active session.
+        if (HIWORD(w) == BN_CLICKED && (LOWORD(w) == WR_PASSWORD_AUDIO || LOWORD(w) == WR_PASSWORD_CLIPBOARD)) {
+            if (p->canSetSharing() && !rememberPasswordSharing(
+                    IsDlgButtonChecked(window, WR_PASSWORD_AUDIO) == BST_CHECKED,
+                    IsDlgButtonChecked(window, WR_PASSWORD_CLIPBOARD) == BST_CHECKED)) {
+                p->text(WR_HINT, L"Options non enregistrées. Vérifiez les droits du profil Windows.");
+            }
+            p->showSharing();
             return TRUE;
         }
         if (HIWORD(w) != BN_CLICKED || p->closing || p->worker.joinable()) return FALSE;
