@@ -209,6 +209,26 @@ int main() {
             "a=recvonly\r\n"
             "a=rtcp-mux\r\n"
             "a=rtpmap:111 opus/48000/2\r\n";
+        // A WeRemote loopback session can change the TailVision budget in place
+        // without renegotiating, and restore the original 50 Mbps ceiling.
+        {
+            tv::Rtc local(tv::Rtc::Binding::Loopback);
+            tv::Session viewer(local, makeTestDisplay(), 30, 50000000, true);
+            viewer.restrictToInteractiveInput([](std::string_view) {});
+            std::string answer, err;
+            CHECK(viewer.valid());
+            CHECK(viewer.answer(offerVideo, {"127.0.0.1"}, false, answer, err));
+            CHECK(answer.find("a=candidate:") != std::string::npos);
+            CHECK(answer.find(" 127.0.0.1 ") != std::string::npos);
+            CHECK(viewer.stats->motionLimit.load() == 0);
+            CHECK(viewer.updateStream({}, {}, {}, nullptr, {}, true));
+            const int cap = tv::SessionBitrateTestAccess::maxLimit(viewer);
+            CHECK(cap >= 300000 && cap <= 3000000);
+            CHECK(viewer.stats->motionLimit.load() > 0);
+            CHECK(viewer.updateStream({}, {}, {}, nullptr, {}, false));
+            CHECK(tv::SessionBitrateTestAccess::maxLimit(viewer) == 50000000);
+            CHECK(viewer.stats->motionLimit.load() == 0);
+        }
         const std::vector<std::string> dualIps = {"100.64.0.10", "fd7a:115c:a1e0::10"};
         std::string sdp1, err1;
         CHECK(s.answer(offerVideo, dualIps, false, sdp1, err1));

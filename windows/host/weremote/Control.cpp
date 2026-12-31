@@ -69,6 +69,13 @@ struct ViewerCommands {
              const std::atomic_bool& stop, std::stop_token token) {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::unique_ptr<Transfer> clipboard;
+        // Report only the mode actually configured for this session. Old viewers
+        // ignore the separate capability message and keep the normal profile.
+        auto videoMode = [&] {
+            if (!tailVisionEnabled()) return;
+            session.sendMessage(session.stats->motionLimit.load() != 0
+                ? "wr:tailvision:saver" : "wr:tailvision:normal");
+        };
         auto info = [&] {
             auto current = session.currentDisplayId();
             std::string list = "wr:info:" + std::to_string(allow.audio) + "," + std::to_string(allow.clipboard);
@@ -78,6 +85,7 @@ struct ViewerCommands {
                         + (screen.id == current ? "*" : "");
             }
             session.sendMessage(list);
+            videoMode();
             if (allowClipboard) session.sendMessage("wr:shortcuts");
         };
         while (!stop && !token.stop_requested()) {
@@ -93,6 +101,12 @@ struct ViewerCommands {
             if (msg.empty()) { Sleep(20); continue; }
             if (msg == "wr:list") {
                 info();
+            } else if (tailVisionEnabled() && (msg == "wr:tailvision:normal" || msg == "wr:tailvision:saver")) {
+                if (session.updateStream({}, {}, {}, nullptr, {}, msg == "wr:tailvision:saver")) {
+                    videoMode();
+                } else {
+                    session.sendMessage("wr:error:tailvision");
+                }
             } else if (msg.starts_with("wr:display:")) {
                 bool switched = false;
                 for (size_t i = 0; i < screens.size(); ++i) {
