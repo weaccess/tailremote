@@ -269,6 +269,11 @@ int testUserSessionLaunch() {
 } // namespace
 
 int main() {
+    for (bool manual : {false, true}) {
+        const auto check = updater::checkForUpdates("en", manual, "");
+        CHECK(!check.ok && !check.updateAvailable && check.info.urls.empty());
+        CHECK(check.error == "TailRemote update checks are disabled in WeRemote.");
+    }
     // 1. Updater publisher allowlist pinning
     {
         const updater::SignerIdentity evSelf{L"Red Dawn Digital LLC", L"Red Dawn Digital LLC", L"Red Dawn Digital LLC"};
@@ -316,6 +321,8 @@ int main() {
         CHECK(!vdd::isApprovedVddMirrorUrl("https://github.com/"));
 
         const auto pinned = vdd::pinnedDriverSpec();
+        const auto resolved = vdd::resolveDriverSpec();
+        CHECK(resolved.version == pinned.version && resolved.urls == pinned.urls && resolved.sha256 == pinned.sha256);
 
         // Attempt to override SHA-256 must be rejected completely
         const std::string overrideHashJson = R"({

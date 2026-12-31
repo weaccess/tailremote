@@ -156,9 +156,12 @@ CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
     CheckResult res;
     res.currentVersion = currentVersion();
 
+    if (manifestUrlOverride.empty()) {
+        res.error = "TailRemote update checks are disabled in WeRemote.";
+        return res;
+    }
     std::string body, err;
-    const std::wstring url = manifestUrlOverride.empty() ? std::wstring(kManifestUrl) : manifestUrlOverride;
-    if (!httpGetToString(url, body, err)) {
+    if (!httpGetToString(manifestUrlOverride, body, err)) {
         res.error = err;
         return res;
     }
