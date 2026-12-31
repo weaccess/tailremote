@@ -32,6 +32,7 @@ struct EncoderTestAccess {
         enc.st_->mft = static_cast<IMFTransform*>(mock);
         enc.st_->events = static_cast<IMFMediaEventGenerator*>(mock);
         enc.st_->shutdown = static_cast<IMFShutdown*>(mock);
+        enc.st_->streaming = true;
         enc.st_->providesSamples = providesSamples;
         enc.st_->outBufferSize = 1024 * 1024;
         return enc.startAsyncEvents(err);
@@ -46,6 +47,7 @@ struct EncoderTestAccess {
         enc.fps_ = 30;
         enc.st_->mft = static_cast<IMFTransform*>(mock);
         enc.st_->shutdown = static_cast<IMFShutdown*>(mock);
+        enc.st_->streaming = true;
         enc.st_->providesSamples = providesSamples;
         enc.st_->outBufferSize = 1024 * 1024;
     }

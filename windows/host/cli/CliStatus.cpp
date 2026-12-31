@@ -57,14 +57,10 @@ std::string windowsVersionString() {
 
 } // namespace
 
-int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
+std::vector<std::string> collectStatusActions(const JsonDoc& statusDoc) {
     auto status = statusDoc.root();
-    std::string url = status.str("url");
-    std::string netErr = status.str("networkError");
-    auto updateObj = status["update"];
-    std::string version = updateObj.str("current");
-    if (version.empty()) version = updateObj.str("currentVersion");
-    std::string availableVersion = updateObj.str("available");
+    const std::string url = status.str("url");
+    const std::string netErr = status.str("networkError");
     auto displays = status["displays"];
     auto directObj = status["direct"];
     const bool directEnabled = directObj.boolean("enabled", false);
@@ -74,7 +70,7 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
 
     std::vector<std::string> actions;
     if (url.empty() && !directReady) {
-        if (directEnabled && !directErr.empty()) {
+        if (!directErr.empty()) {
             actions.push_back(directErr);
         } else {
             actions.push_back(netErr.empty() ? "Connect Tailscale and enable HTTPS on your tailnet." : netErr);
@@ -83,6 +79,21 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
     if (!displays.isArray() || displays.size() == 0) {
         actions.push_back("No active display detected. Connect or enable a display to share this PC.");
     }
+    return actions;
+}
+
+int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
+    auto status = statusDoc.root();
+    std::string url = status.str("url");
+    auto updateObj = status["update"];
+    std::string version = updateObj.str("current");
+    if (version.empty()) version = updateObj.str("currentVersion");
+    std::string availableVersion = updateObj.str("available");
+    auto displays = status["displays"];
+    auto directObj = status["direct"];
+    const bool directEnabled = directObj.boolean("enabled", false);
+
+    const std::vector<std::string> actions = collectStatusActions(statusDoc);
     const bool ready = actions.empty();
     std::vector<std::string> hints;
     {
@@ -155,6 +166,7 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
         }
         std::fprintf(stdout, "Host:     %s\n", hostLine.c_str());
     }
+    std::fprintf(stdout, "TailVision: %s\n", status.boolean("supportsQualityMode", false) ? "on" : "off");
     std::fprintf(stdout, "Status:   %s\n", ready ? "Ready" : "Action required");
     std::fprintf(stdout, "URL:      %s\n", url.empty() ? "(unavailable)" : url.c_str());
     if (directEnabled) {
@@ -217,7 +229,6 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
             const int height = sess.i32("height", 0);
             const int fps = static_cast<int>(std::lround(sess.num("fps", 0.0)));
             const std::string encoder = sess.str("encoder");
-            const std::string codec = sess.str("codec");
             const std::string capture = sess.str("capture");
             const std::string colorConvert = sess.str("colorConvert");
             const std::string networkPath = sess.str("networkPath");
@@ -228,16 +239,26 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
             const int64_t framesEncoded = sess.i64("framesEncoded", 0);
 
             std::vector<std::string> meta;
+            const auto display = sess.str("displayId");
+            if (!display.empty()) meta.push_back("display=" + display);
+            for (auto key : {"codec", "codecParameters", "tailVisionMode", "fallbackReason"}) {
+                const auto value = sess.str(key);
+                if (!value.empty()) meta.push_back(std::string(key) + "=" + value);
+            }
+            const int target = sess.i32("targetBitrateBps", 0);
+            if (target > 0) meta.push_back("targetBitrateBps=" + std::to_string(target));
+            const int applied = sess.i32("encoderBitrateBps", 0);
+            if (applied > 0) meta.push_back("encoderBitrateBps=" + std::to_string(applied));
             if (width > 0 && height > 0) {
-                meta.push_back(std::to_string(width) + "x" + std::to_string(height));
+                const int sw = sess.i32("sourceWidth", 0), sh = sess.i32("sourceHeight", 0);
+                const auto source = sw && sh ? std::to_string(sw) + "x" + std::to_string(sh) + " -> " : "";
+                meta.push_back(source + std::to_string(width) + "x" + std::to_string(height));
             }
             if (fps > 0) {
                 meta.push_back(std::to_string(fps) + "fps");
             }
             if (!encoder.empty()) {
                 meta.push_back(encoder);
-            } else if (!codec.empty()) {
-                meta.push_back(codec);
             }
             if (!capture.empty()) {
                 meta.push_back(capture);

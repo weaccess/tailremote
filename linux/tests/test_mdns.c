@@ -458,6 +458,7 @@ int main(void) {
     snprintf(dual_cfg.display_name, sizeof(dual_cfg.display_name), "Omarchy Dual %ld", pid);
     snprintf(dual_cfg.device_id, sizeof(dual_cfg.device_id), "0123456789abcdef0123456789abcdef");
     snprintf(dual_cfg.host_ip, sizeof(dual_cfg.host_ip), "192.168.1.55");
+    strcpy(dual_cfg.host_key, "0123456789abcdef0123456789abcdef0123456789_");
     dual_cfg.port = 7444;
     snprintf(dual_cfg.scheme, sizeof(dual_cfg.scheme), "http");
     snprintf(dual_cfg.url, sizeof(dual_cfg.url), "https://omarchy.tail1234.ts.net:7443");
@@ -477,6 +478,7 @@ int main(void) {
             CHECK(off + rdlen <= ann_len);
             if (rtype == 16) {
                 saw_dual_txt = true;
+                CHECK(txt_contains(pkt + off, rdlen, "k=0123456789abcdef0123456789abcdef0123456789_"));
                 CHECK(txt_contains(pkt + off, rdlen, "id=0123456789abcdef0123456789abcdef"));
                 CHECK(txt_contains(pkt + off, rdlen, "url=https://omarchy.tail1234.ts.net:7443"));
                 CHECK(txt_contains(pkt + off, rdlen, "host=192.168.1.55"));
@@ -491,6 +493,7 @@ int main(void) {
 
     /* Tailscale-only with device_id includes id= and url= while omitting host=/port=/scheme= */
     tr_mdns_config_t ts_id_cfg = ts_cfg;
+    strcpy(ts_id_cfg.host_key, dual_cfg.host_key);
     snprintf(ts_id_cfg.device_id, sizeof(ts_id_cfg.device_id), "fedcba9876543210fedcba9876543210");
     ann_len = tr_mdns_build_announce(&ts_id_cfg, 120, pkt, sizeof(pkt));
     verify_tailscale_records(pkt, ann_len, 120, ts_id_cfg.display_name);
@@ -505,6 +508,7 @@ int main(void) {
             off += 10;
             if (rtype == 16) {
                 saw_ts_id_txt = true;
+                CHECK(txt_contains(pkt + off, rdlen, "k=0123456789abcdef0123456789abcdef0123456789_"));
                 CHECK(txt_contains(pkt + off, rdlen, "id=fedcba9876543210fedcba9876543210"));
                 CHECK(txt_contains(pkt + off, rdlen, "url=https://omarchy.tail1234.ts.net:7443"));
                 CHECK(!txt_has_key(pkt + off, rdlen, "host="));

@@ -1,6 +1,7 @@
 #include "capture/tr_portal_internal.h"
 
 #ifdef TAILREMOTE_HAS_SDBUS
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,12 +12,12 @@
 #define SESSION "/org/freedesktop/login1/session/c1"
 #define SAVER "org.gnome.ScreenSaver"
 
-enum scenario { IDLE, LOCKED, LOCK_DURING_QUERY, UNKNOWN, INACTIVE, TWICE, CANCELLED, START, X11, NO_MUTTER, NO_SAVER, DENIED };
+enum scenario { IDLE, LOCKED, LOCK_DURING_QUERY, UNKNOWN, INACTIVE, TWICE, CANCELLED, START, X11, NO_MUTTER, NO_SAVER, DENIED, STALE, FRESH };
 struct desktop {
     sd_bus *bus;
     atomic_bool stop;
     enum scenario scenario;
-    int creates, wakes;
+    int creates, wakes, closes, selects, starts;
     bool locked;
 };
 
@@ -24,12 +25,34 @@ static int portal_response(sd_bus_message *m, struct desktop *d) {
     const char *member = sd_bus_message_get_member(m);
     bool create = !strcmp(member, "CreateSession");
     bool start = !strcmp(member, "Start");
-    if (create) d->creates++;
-    else CHECK(sd_bus_message_skip(m, start ? "os" : "o") > 0);
+    bool video_only = d->scenario == STALE || d->scenario == FRESH;
+    if (create) {
+        d->creates++;
+        if (video_only && d->creates == 2) {
+            CHECK(d->closes == 1);
+            CHECK(access(getenv("TAILREMOTE_PORTAL_TOKEN_PATH"), F_OK) < 0 && errno == ENOENT);
+        }
+    } else CHECK(sd_bus_message_skip(m, start ? "os" : "o") > 0);
     const char *key, *token;
     CHECK(sd_bus_message_enter_container(m, 'a', "{sv}") > 0);
     CHECK(sd_bus_message_enter_container(m, 'e', "sv") > 0);
     CHECK(sd_bus_message_read(m, "sv", &key, "s", &token) > 0 && !strcmp(key, "handle_token"));
+    if (video_only && !strcmp(member, "SelectDevices")) {
+        d->selects++;
+        const char *restore = NULL;
+        uint32_t types = 0;
+        CHECK(sd_bus_message_exit_container(m) > 0);
+        while (sd_bus_message_enter_container(m, 'e', "sv") > 0) {
+            CHECK(sd_bus_message_read(m, "s", &key) > 0);
+            if (!strcmp(key, "restore_token")) CHECK(sd_bus_message_read(m, "v", "s", &restore) > 0);
+            else if (!strcmp(key, "types")) CHECK(sd_bus_message_read(m, "v", "u", &types) > 0);
+            else CHECK(sd_bus_message_skip(m, "v") > 0);
+            CHECK(sd_bus_message_exit_container(m) > 0);
+        }
+        CHECK(types == 3);
+        if (d->scenario == STALE && d->creates == 1) CHECK(restore && !strcmp(restore, "saved"));
+        else CHECK(!restore);
+    }
     char path[256];
     snprintf(path, sizeof(path), TR_PORTAL_PATH "/request/%s/%s", sd_bus_message_get_sender(m) + 1, token);
     for (char *p = path; *p; ++p) if (*p == '.') *p = '_';
@@ -38,12 +61,19 @@ static int portal_response(sd_bus_message *m, struct desktop *d) {
     unsigned code = 0;
     if (create && d->scenario == CANCELLED) code = 1;
     else if (create && d->scenario == TWICE) code = 2;
-    else if (d->creates == 1 && (d->scenario == START ? start : create)) code = 2;
+    else if (!video_only && d->creates == 1 && (d->scenario == START ? start : create)) code = 2;
     int r;
     if (!code && create)
         r = sd_bus_emit_signal(d->bus, path, TR_PORTAL_IFACE_REQ, "Response", "ua{sv}",
                                0u, 1, "session_handle", "s", "/session/test");
-    else if (!code && start)
+    else if (video_only && start) {
+        d->starts++;
+        bool grant = d->scenario == STALE && d->starts == 2;
+        r = sd_bus_emit_signal(d->bus, path, TR_PORTAL_IFACE_REQ, "Response", "ua{sv}",
+                               0u, 3, "devices", "u", grant ? 3u : 0u,
+                               "restore_token", "s", grant ? "new" : "video",
+                               "streams", "a(ua{sv})", 1, grant ? 43u : 42u, 0);
+    } else if (!code && start)
         r = sd_bus_emit_signal(d->bus, path, TR_PORTAL_IFACE_REQ, "Response", "ua{sv}",
                                0u, 1, "streams", "a(ua{sv})", 1, 42u, 0);
     else
@@ -59,6 +89,8 @@ static int dispatch(sd_bus_message *m, void *data, sd_bus_error *error) {
     if (d->scenario == NO_MUTTER) CHECK(!strcmp(sd_bus_message_get_destination(m), TR_PORTAL_DEST));
     if (sd_bus_message_is_method_call(m, TR_PORTAL_IFACE_RD, "ConnectToEIS"))
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_UNKNOWN_METHOD, "Unavailable");
+    if (sd_bus_message_is_method_call(m, TR_PORTAL_IFACE_CLIP, NULL))
+        return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_UNKNOWN_INTERFACE, "Unavailable");
     if (sd_bus_message_is_method_call(m, "org.freedesktop.DBus.Properties", "Get")) {
         const char *iface, *prop;
         CHECK(sd_bus_message_read(m, "ss", &iface, &prop) > 0);
@@ -92,6 +124,10 @@ static int dispatch(sd_bus_message *m, void *data, sd_bus_error *error) {
         close(fd);
         return r;
     }
+    if (sd_bus_message_is_method_call(m, TR_PORTAL_IFACE_SESS, "Close")) {
+        CHECK(!strcmp(sd_bus_message_get_path(m), "/session/test"));
+        d->closes++;
+    }
     if (!strcmp(sd_bus_message_get_member(m), "Close")) return sd_bus_reply_method_return(m, "");
     return portal_response(m, d);
 }
@@ -121,11 +157,13 @@ static void run(enum scenario scenario, int creates, int wakes, bool success) {
     CHECK((ps != NULL) == success);
     if (ps) {
         CHECK(tr_portal_session_is_open(ps) && !startup.error[0]);
+        CHECK(tr_portal_session_stream_node_id(ps) == (scenario == STALE ? 43u : 42u));
         tr_portal_session_unref(ps);
     }
     atomic_store(&d.stop, true);
     CHECK(pthread_join(thread, NULL) == 0);
     sd_bus_flush_close_unref(d.bus);
+    if (scenario == STALE || scenario == FRESH) CHECK(d.selects == creates && d.starts == creates);
     CHECK(d.creates == creates && d.wakes == wakes);
 }
 
@@ -153,6 +191,10 @@ void test_portal_gnome(void) {
     run(START, 2, 1, true);
     char token[32];
     CHECK(tr_portal_token_load(token, sizeof(token)) && !strcmp(token, "saved"));
+    run(STALE, 2, 0, true);
+    CHECK(tr_portal_token_load(token, sizeof(token)) && !strcmp(token, "new"));
     CHECK(unlink(file) == 0);
+    run(FRESH, 1, 0, true);
+    CHECK(access(file, F_OK) < 0 && errno == ENOENT);
 }
 #endif

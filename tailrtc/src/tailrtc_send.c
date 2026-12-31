@@ -66,6 +66,7 @@ typedef struct slab_emit_ctx_s {
     uint32_t cur_idx;
     uint8_t hdr_len;
     uint8_t twcc_offset;
+    bool refinement;
     uint64_t enqueue_ms;
     uint64_t pkts_added;
     int emit_failed;
@@ -98,7 +99,8 @@ static int slab_commit_cb(void *vctx, size_t pkt_len)
         (uint16_t)pkt_len,
         ctx->hdr_len,
         ctx->twcc_offset,
-        ctx->enqueue_ms);
+        ctx->enqueue_ms,
+        ctx->refinement);
     ctx->pkts_added++;
     if (ctx->pkts_added == 1u || (ctx->pkts_added & 31u) == 0u) {
         tailrtc_wake_io_thread(ctx->rtc);
@@ -127,13 +129,7 @@ uint32_t tailrtc_video_frame_packet_count(const tailrtc_rtp_sender_t *sender,
     int is_h265 = (frame->codec == TAILRTC_CODEC_H265);
     if (frame->is_keyframe) {
         if (is_h265) {
-            if (frame->vps && frame->vps_len > 0 &&
-                frame->sps && frame->sps_len > 0 &&
-                frame->pps && frame->pps_len > 0) {
-                size_t ap_len = 2u + (2u + frame->vps_len) + (2u + frame->sps_len) + (2u + frame->pps_len);
-                total += (ap_len <= max_pay && frame->vps_len >= 2u &&
-                          frame->sps_len >= 2u && frame->pps_len >= 2u) ? 1u : 3u;
-            }
+            total += tailrtc_h265_prefix_packet_count(frame, max_pay);
         } else {
             if (frame->sps && frame->sps_len > 0 &&
                 frame->pps && frame->pps_len > 0) {
@@ -180,6 +176,7 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
     slab_emit_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.rtc = rtc;
+    ctx.refinement = frame->is_refinement != 0;
     ctx.enqueue_ms = tailrtc_now_ms();
 
     tailrtc_mutex_lock(&rtc->send_lock);
@@ -205,18 +202,7 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
 
     int pkts;
     if (frame->codec == TAILRTC_CODEC_H265) {
-        pkts = tailrtc_h265_packetize_frame(
-            &rtc->rtp_sender,
-            frame->data, frame->len,
-            frame->is_avcc,
-            frame->rtp_timestamp_90khz,
-            frame->is_keyframe,
-            frame->vps, frame->vps_len,
-            frame->sps, frame->sps_len,
-            frame->pps, frame->pps_len,
-            slab_acquire_cb,
-            slab_commit_cb,
-            &ctx);
+        pkts = tailrtc_h265_packetize_frame(&rtc->rtp_sender, frame, slab_acquire_cb, slab_commit_cb, &ctx);
     } else {
         pkts = tailrtc_h264_packetize_frame(
             &rtc->rtp_sender,

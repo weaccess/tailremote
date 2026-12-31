@@ -30,6 +30,7 @@ final class TailRTCBackend {
 final class TailRTCCallbackBox: @unchecked Sendable {
     private let lock = NSLock()
     private weak var _session: TailRTCSession?
+    var tailVision: VideoToolboxTailVision?
 
     init(session: TailRTCSession) {
         self._session = session
@@ -102,6 +103,9 @@ final class TailRTCSession: @unchecked Sendable {
         var totalEncodeNs: UInt64 = 0
         var firstFrameUptimeNs: UInt64 = 0
         var lastFrameUptimeNs: UInt64 = 0
+        var fixedStopReason: String?
+        var fixedRefinements: UInt64 = 0
+        var keyframeFormat: CMFormatDescription?
         var encoderDisplayName: String = "VideoToolbox Low Latency"
     }
 
@@ -115,7 +119,7 @@ final class TailRTCSession: @unchecked Sendable {
         var keyFrameDropCount: Int = 0
         var cachedRttMs: Double = 0
         var targetBitrateBps: Int = 4_000_000
-        var maxBitrateCapBps: Int = 25_000_000
+        var maxBitrateCapBps = TailRTCSession.bitrateCap(nil)
         var fixedBenchmarkBitrateBps: Int?
         var pendingBitrateBps: Int?
         var pendingInboundDCBytes: Int = 0
@@ -146,6 +150,12 @@ final class TailRTCSession: @unchecked Sendable {
     var vtColor: MediaColor = .standard
     @MainActor private(set) var hdrNegotiated = false
     var targetFps: Int = 30
+    var streamBudget: TailVisionStreamBudget?
+    var encoderFallbackReason: String?
+    let writeEncoderProperty: EncoderPropertyWriter
+    let probeCapabilities: (Bool) -> VideoToolboxCapabilities.Result
+    @MainActor var codecCache = CodecFormatCache()
+    @MainActor var outputSample = (time: DispatchTime.now().uptimeNanoseconds, bytes: UInt64(0), bps: Int?.none)
     var lastEncodeTimestampNs: Int64 = 0
     var lastVTPtsNs: Int64 = 0
     var appliedExpectedFps: Int = 30
@@ -159,7 +169,11 @@ final class TailRTCSession: @unchecked Sendable {
     var contiguousScratch: [UInt8] = []
 
     @MainActor
-    init(useSystemAudioCapture: Bool = true) throws {
+    init(useSystemAudioCapture: Bool = true,
+         probeCapabilities: @escaping (Bool) -> VideoToolboxCapabilities.Result = VideoToolboxCapabilities.result,
+         writeEncoderProperty: @escaping EncoderPropertyWriter = VTSessionSetProperty) throws {
+        self.writeEncoderProperty = writeEncoderProperty
+        self.probeCapabilities = probeCapabilities
         self.useSystemAudioCapture = useSystemAudioCapture
         var cfg = tailrtc_config_t()
         let box = TailRTCCallbackBox(session: self)
@@ -241,7 +255,7 @@ final class TailRTCSession: @unchecked Sendable {
                 session.handleDataChannelMessageFromC(payload)
             }
         }
-        cfg.max_bitrate_bps = 25_000_000
+        cfg.max_bitrate_bps = UInt32(Self.bitrateCap(nil))
         cfg.min_bitrate_bps = 300_000
         cfg.mtu = 1200
 
@@ -410,6 +424,7 @@ final class TailRTCSession: @unchecked Sendable {
                     continue
                 }
 
+                self.sampleOutputRate(bytes: st.bytes_sent, now: nowNs)
                 let feedback = st.pli_count &+ st.fir_count &+ st.nack_count
                 if st.rtcp_rr_received != lastRtcpRR || feedback != lastFeedback {
                     if st.rtcp_rr_received > 0 {
@@ -482,9 +497,11 @@ final class TailRTCSession: @unchecked Sendable {
             throw MediaError("No host IP available for TailRTC negotiation.")
         }
 
-        let capMbps = min(max(options.maxBitrateMbps ?? 25, 1), 50)
-        let capBps = capMbps * 1_000_000
         let fixedBps = options.fixedBenchmarkBitrateBps
+        let maximum = Self.bitrateCap(options.maxBitrateMbps)
+        let budget = Self.tailVisionEnabled && fixedBps == nil
+            ? TailVisionStreamBudget(dataSaver: options.dataSaver, maximum: maximum) : nil
+        let capBps = budget?.limit(width: 0, height: 0, fps: options.fps) ?? maximum
         let initialBitrateBps = fixedBps ?? min(capBps, 4_000_000)
 
         let requestedRaw = (options.codec ?? "auto").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -500,7 +517,7 @@ final class TailRTCSession: @unchecked Sendable {
 
         tailrtc_set_preferred_codec(rtc, wantHEVC ? "H265" : "H264")
         tailrtc_set_prefer_h265_main10(rtc, options.hdr && wantHEVC ? 1 : 0)
-        tailrtc_set_tailscale_only(rtc, options.direct ? 0 : 1)
+        tailrtc_set_tailscale_only(rtc, options.direct || options.allowLAN ? 0 : 1)
         if let fixedBps {
             tailrtc_set_bitrate_limits(rtc, UInt32(fixedBps), UInt32(fixedBps))
         } else {
@@ -553,6 +570,7 @@ final class TailRTCSession: @unchecked Sendable {
         encodeLock.withLock {
             self.isHEVC = negotiatedHEVC
             self.targetFps = max(1, options.fps)
+            self.streamBudget = budget
             self.profileLevel = resolvedProfile
         }
         statsLock.withLock { stats in
@@ -603,31 +621,19 @@ final class TailRTCSession: @unchecked Sendable {
     }
 
     @MainActor
-    func updateStream(maxBitrateMbps: Int?, updateBitrate: Bool, fps: Int?) -> Bool {
+    func updateStream(dataSaver: Bool? = nil, maxBitrateMbps: Int?, updateBitrate: Bool, fps: Int?) -> Bool {
         guard !closed, negotiationComplete else { return false }
-        let activeRTC = rtc
-        if let fps, fps > 0 {
-            encodeLock.withLock {
-                targetFps = fps
+        let changed = encodeLock.withLock {
+            if let fps, fps > 0 { targetFps = fps }
+            guard var budget = streamBudget else {
+                return updateBitrate && setBitrateCap(Self.bitrateCap(maxBitrateMbps))
             }
+            if let dataSaver { budget.dataSaver = dataSaver }
+            if dataSaver != nil || updateBitrate { budget.maximum = Self.bitrateCap(maxBitrateMbps) }
+            streamBudget = budget
+            return setBitrateCap(budget.limit(width: vtWidth, height: vtHeight, fps: targetFps))
         }
-        let (shouldUpdateLimits, newCapBps): (Bool, Int) = stateLock.withLock { state in
-            guard updateBitrate else { return (false, 0) }
-            let capMbps = min(max(maxBitrateMbps ?? 25, 1), 50)
-            let capBps = capMbps * 1_000_000
-            state.maxBitrateCapBps = capBps
-            let currentEffectiveBps = state.pendingBitrateBps ?? state.targetBitrateBps
-            if currentEffectiveBps > capBps {
-                state.targetBitrateBps = capBps
-                state.pendingBitrateBps = capBps
-            } else if state.targetBitrateBps > capBps {
-                state.targetBitrateBps = capBps
-            }
-            return (state.fixedBenchmarkBitrateBps == nil, capBps)
-        }
-        if shouldUpdateLimits, let activeRTC {
-            tailrtc_set_bitrate_limits(activeRTC, 300_000, UInt32(newCapBps))
-        }
+        if changed { applyBitrateLimit() }
         return true
     }
 
@@ -672,7 +678,6 @@ final class TailRTCSession: @unchecked Sendable {
             return (st.width, st.height, st.framesEncoded, avgFps, totalEncodeSec, avgEncodeMs, st.encoderDisplayName)
         }
     }
-
     @MainActor
     func snapshot() async -> MediaTransportSessionSnapshot {
         guard !closed, let rtc else {
@@ -690,6 +695,7 @@ final class TailRTCSession: @unchecked Sendable {
         tailrtc_get_stats(rtc, &st)
         updateCachedRttMs(st.rtt_ms)
         let encSnap = encoderSnapshot()
+        let (saver, fallback) = encodeLock.withLock { (streamBudget?.dataSaver, encoderFallbackReason) }
         return MediaTransportSessionSnapshot(
             connectionState: st.connected != 0 ? "connected" : "connecting",
             iceState: st.ice_connected != 0 ? "connected" : "checking",
@@ -697,7 +703,8 @@ final class TailRTCSession: @unchecked Sendable {
             width: encSnap.width > 0 ? encSnap.width : nil,
             height: encSnap.height > 0 ? encSnap.height : nil,
             framesEncoded: encSnap.frames,
-            fps: encSnap.fps
+            fps: encSnap.fps,
+            dataSaver: saver, encoderFallbackReason: fallback, qualityFields: qualityFields(&st)
         )
     }
 
@@ -708,12 +715,13 @@ final class TailRTCSession: @unchecked Sendable {
         tailrtc_get_stats(rtc, &st)
         updateCachedRttMs(st.rtt_ms)
         let encSnap = encoderSnapshot()
-        let currentTargetBps = stateLock.withLock { $0.targetBitrateBps }
+        let (currentTargetBps, capBps) = stateLock.withLock { ($0.targetBitrateBps, $0.maxBitrateCapBps) }
+        let (hdr, saver) = encodeLock.withLock { (vtEncoder != nil && vtColor == .hdr10, streamBudget?.dataSaver) }
 
         var result: [String: Any] = [
             "encoderImplementation": encSnap.name,
             "powerEfficientEncoder": true,
-            "hdr": encodeLock.withLock { vtEncoder != nil && vtColor == .hdr10 },
+            "hdr": hdr,
             "framesPerSecond": encSnap.fps,
             "frameWidth": encSnap.width,
             "frameHeight": encSnap.height,
@@ -722,6 +730,10 @@ final class TailRTCSession: @unchecked Sendable {
             "avgEncodeMs": encSnap.avgEncodeMs,
             "qualityLimitationReason": "none"
         ]
+        if let saver {
+            result["dataSaver"] = saver
+            result["maxBitrateBps"] = capBps
+        }
         if includeExtended {
             result["framesSent"] = Int(st.frames_sent)
             result["keyFramesEncoded"] = Int(st.keyframes_sent)

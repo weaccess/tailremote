@@ -1,4 +1,4 @@
-export const I18N_VERSION = '6f046e375764';
+export const I18N_VERSION = '8a3b9477cd78';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -43,6 +43,7 @@ const EN_DICT = {
   "conn.connecting": "Connecting to your desktop…",
   "conn.connectingTo": "Connecting to {name}…",
   "conn.authPrompt": "Enter access code to connect",
+  "conn.denied": "The host denied access.",
   "conn.authPlaceholder": "Access code",
   "conn.connect": "Connect",
   "conn.badToken": "Incorrect passcode.",
@@ -57,6 +58,9 @@ const EN_DICT = {
   "conn.diagIce": "Connecting to host…",
   "conn.diagNoVideo": "Connected · waiting for video…",
   "conn.diagDecode": "Connected · starting video…",
+  "conn.resumeTitle": "Video paused by browser",
+  "conn.resumeSub": "Tap anywhere to resume.",
+  "conn.resumeButton": "Resume video",
   "conn.addVirtual": "Add virtual display",
   "conn.sameDevice": "This is your own desktop. Choose another desktop from the TailRemote menu.",
   "conn.displayGone": "This display is no longer connected.",

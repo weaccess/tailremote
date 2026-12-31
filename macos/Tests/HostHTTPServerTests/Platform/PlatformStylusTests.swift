@@ -1,4 +1,5 @@
 import AppKit
+import CTailRTC
 import CoreGraphics
 import Foundation
 import XCTest
@@ -102,10 +103,9 @@ final class PlatformStylusTests: XCTestCase {
         XCTAssertNil(BinaryInputFrame.decode(frame.prefix(19)))
         XCTAssertNil(BinaryInputFrame.decode(frame + Data([0x00])))
 
-        let line = try XCTUnwrap(PrivilegedInputClient.buildForwardLine(sessionID: "pen-s1", display: 1, data: frame))
-        let outer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
-        let b64 = try XCTUnwrap(outer["payloadB64"] as? String)
-        XCTAssertEqual(Data(base64Encoded: b64), frame)
+        let wire = try XCTUnwrap(PrivilegedInputClient.buildForwardFrame(sessionID: "pen-s1", display: 1, data: frame))
+        let decoded = try XCTUnwrap(decodeSingleWireFrame(wire))
+        XCTAssertEqual(decoded.payload, frame)
     }
 
     func testStatusEndpointAdvertisesStylus() async throws {
@@ -116,7 +116,6 @@ final class PlatformStylusTests: XCTestCase {
             body: Data(),
             local: true,
             direct: false,
-            directToken: nil,
             clientIP: "127.0.0.1",
             hostHeader: "127.0.0.1:17581"
         ))
@@ -366,6 +365,9 @@ final class PlatformStylusTests: XCTestCase {
         XCTAssertEqual(localPosted[2].type, .leftMouseDragged)
         XCTAssertEqual(localPosted[2].getDoubleValueField(.tabletEventPointPressure), 45000.0 / 65535.0, accuracy: 0.005)
         XCTAssertEqual(localPosted[3].type, .leftMouseUp)
+        let contactNumbers = localPosted[1...3].map { $0.getIntegerValueField(.mouseEventNumber) }
+        XCTAssertGreaterThan(contactNumbers[0], 0)
+        XCTAssertEqual(Set(contactNumbers).count, 1)
         XCTAssertTrue(daemonForwarded.isEmpty)
 
         // Also test real PrivilegedInputClient against non-existent socket does not invoke willSend

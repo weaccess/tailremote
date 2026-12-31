@@ -31,7 +31,7 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
     }
     if (timer == 11) {
         KillTimer(w, 11);
-        copiedPeerDns.clear();
+        copiedPeerUrl.clear();
         for (int id = FirstPeer; id < int(controls.size()); ++id)
             invalidateControl(id);
     }
@@ -126,9 +126,6 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
             startupSilentCheck = false;
             startUpdateCheck(manual);
         }
-    }
-    if (timer == 6) {
-        startUpdateCheck(false);
     }
     return 0;
 }

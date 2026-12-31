@@ -3,6 +3,38 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.6.1 (2026-12-31)
+
+A focused macOS update that fixes Apple M1 TailVision video startup, sharpens static text on Apple Silicon, and adds connected stream diagnostics.
+
+### Highlights
+- **Apple M1 TailVision fix**: Worked around an Apple M1 hardware encoder bug so M1 Macs keep the full TailVision experience without disabling it (#455, #459).
+- **Automatic standard HEVC fallback**: Automatically falls back to standard HEVC encoding if VideoToolbox quality probing or setup ever stalls (#455).
+- **Sharper static text and keyframes**: Fixed blurry text on static screens after scrolling stops or keyframe refreshes on macOS HEVC (#464, #465).
+- **Higher default macOS bitrate cap**: Raised the default macOS stream bitrate cap from 25 Mbps to 50 Mbps to match Windows and Linux (#457).
+- **Connected Copy for AI diagnostics**: Added one-click Copy for AI under Stream Settings > Advanced while connected, including resolution, codec, bitrate, and TailVision telemetry.
+
+### Fixes
+- **Display resolution codec-level reconnect**: Automatically reconnects viewers when raising Host Resolution exceeds the negotiated codec level (#461).
+
+## v2.6.0 (2026-12-31)
+
+In 2.6, the sharpest image gets sharper. I introduce **TailVision**, a built-from-scratch image quality engine that keeps image crisp and scrolling smooth with less bandwidth and even lower latency on NVIDIA GPUs, even on weak connections. [Behind the scenes: how TailVision works](https://lewiso.com/writing/tailvision-for-human-eyes)
+
+### Highlights
+- **TailVision image quality engine**: Closed-loop content-aware quality control across macOS (VideoToolbox), Windows (NVENC / AMF / QuickSync), and Linux (VA-API / NVENC) that adapts every frame to screen activity, live bandwidth, and GPU load (#445). For debugging only (not recommended for normal use), set `TAILREMOTE_TAILVISION=0` before launching the host to fall back to legacy rate control; `tailremote status` reports `TailVision: on` or `off`, and the web HUD marks when it is disabled.
+- **One-tap Direct Network approval & single-port TLS**: Direct Network on port `7444` now serves pinned TLS 1.2 alongside plaintext HTTP on the same port, replaces legacy access-code cookies with random session cookies, and pops up native 3-choice approval prompts (`Allow Once`, `Always Trust`, `Deny`) in parallel with the 6-character code.
+- **Lower-latency direct LAN media path for Tailscale sessions**: Tailscale sessions automatically advertise and prefer direct LAN UDP paths when both devices share a local network and Direct Network is enabled.
+- **Draggable top control bar & touch gestures**: Drag the web viewer top bar horizontally with center snap; touch long-press splits cleanly into right-click on release or left-click drag on move, with tap-to-resume when a browser blocks autoplay (#374).
+- **Linux Wayland tray & portal clipboard**: Added native StatusNotifierItem / DBusMenu system tray support to the Linux Wayland panel (#395) and Desktop Portal bidirectional clipboard sync for RemoteDesktop sessions (#382).
+- **Windows 10 WGC fallback & NixOS support**: Added post-DXGI Windows Graphics Capture fallback on Windows 10 (#392), automatic rotated-display DXGI frame rotation (#411, #437), and NixOS Tailscale CLI / `/nix/store` support (#399).
+
+### Fixes
+- **HDR color & mobile rendering**: Aligned macOS HDR10 desktop white levels in Chromium, fixed Android Chrome HDR washout and zoom/keyboard overlay flicker, and injected missing Windows HEVC colour metadata (#416).
+- **Video & transport stability**: Fixed macOS high-resolution/high-fps H.264 output, stabilized live Windows HEVC resolution/fps changes, fixed WebKit `jitterBufferTarget` freezes (#307), viewer refresh-rate re-probing (#389), OpenSSL 3.0.2 SRTP HMAC-SHA1 tags (#378), OpenSSL 4.1.1 builds, NACK frame boundaries, Linux idle frame delivery, and updater SHA-256 verification (#418).
+- **Input, IME & cursors**: Aligned 21 system cursor shapes across macOS, Windows, Linux, and web (#428); fixed Android pinch-zoom falsely pausing muted autoplay video, zoomed soft-keyboard viewport shifts (#404), SwiftKey/Android composition and latched modifier shortcuts (#397, #400, #401), Japanese JIS IME mode switching (#415), macOS paired mouse event numbers (#434), GNOME Wayland portal restore retries (#409), and Wayland scroll axis events.
+- **Hub, files & Windows setup**: Fixed Windows active Explorer tab file drop targets (#435), user-session clipboard fallback (#426), Windows Setup warning and disabling Remote Unlock for unprotected install folders (#433), `.webmanifest` MIME type (#450), custom firewall scope preservation (#444), interactive relaunch after SYSTEM updates (#398), Direct Network port error reporting (#384), Linux standalone Direct `/api/status` auth (#385), macOS download FD cleanup (#402), and macOS Hub hover bounds plus Direct-tab peer recovery.
+
 ## v2.5.1 (2026-12-27)
 
 > Native apps for iPad, Android, Desktop & Steam Deck: [tailremote.com/apps](https://tailremote.com/apps/) (feedback: [#179](https://github.com/LewisOrton/tailremote/issues/179)).

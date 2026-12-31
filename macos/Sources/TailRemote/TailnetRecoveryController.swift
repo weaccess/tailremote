@@ -14,6 +14,7 @@ final class TailnetRecoveryController {
     private let fastRetryInterval: Duration
     private let fastRetryCount: Int
     private let slowRetryInterval: Duration
+    private let shouldAutoRecover: @MainActor () -> Bool
     private let sync: @MainActor () async -> Bool
     private let sleep: @MainActor (Duration) async throws -> Void
 
@@ -29,6 +30,7 @@ final class TailnetRecoveryController {
         fastRetryInterval: Duration = defaultFastRetryInterval,
         fastRetryCount: Int = defaultFastRetryCount,
         slowRetryInterval: Duration = defaultSlowRetryInterval,
+        shouldAutoRecover: @escaping @MainActor () -> Bool = { true },
         sync: @escaping @MainActor () async -> Bool,
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
@@ -37,6 +39,7 @@ final class TailnetRecoveryController {
         self.fastRetryInterval = fastRetryInterval
         self.fastRetryCount = max(0, fastRetryCount)
         self.slowRetryInterval = slowRetryInterval
+        self.shouldAutoRecover = shouldAutoRecover
         self.sync = sync
         self.sleep = sleep
     }
@@ -82,19 +85,30 @@ final class TailnetRecoveryController {
             if expectedGeneration == nil || expectedGeneration == generation {
                 cancelRecovery()
             }
+        } else if !shouldAutoRecover() {
+            cancelRecovery()
         } else if recoveryTask == nil {
             startLoop(initialDelay: nil, syncImmediately: false)
         }
     }
 
     func handleWake() {
-        guard !stopped else { return }
+        guard !stopped, shouldAutoRecover() else { return }
         startLoop(initialDelay: wakeDelay, syncImmediately: true)
     }
 
     func handleNetworkSatisfied(isConnected: Bool) {
-        guard !stopped, !isConnected else { return }
+        guard !stopped, !isConnected, shouldAutoRecover() else { return }
         startLoop(initialDelay: networkDebounceDelay, syncImmediately: true)
+    }
+
+    func reconcileAutoRecovery(isConnected: Bool) {
+        guard !stopped else { return }
+        if !shouldAutoRecover() {
+            cancelRecovery()
+        } else if !isConnected && recoveryTask == nil {
+            startLoop(initialDelay: nil, syncImmediately: true)
+        }
     }
 
     func stop() {
@@ -125,22 +139,22 @@ final class TailnetRecoveryController {
                 do { try await self.sleep(initialDelay) }
                 catch { return }
             }
-            guard !Task.isCancelled, !self.stopped else { return }
+            guard !Task.isCancelled, !self.stopped, self.shouldAutoRecover() else { return }
 
             if syncImmediately {
                 if await self.performSync(requireFreshGeneration: true) { return }
-                guard !Task.isCancelled, !self.stopped else { return }
+                guard !Task.isCancelled, !self.stopped, self.shouldAutoRecover() else { return }
             }
 
             var fastAttempts = 0
-            while !Task.isCancelled && !self.stopped {
+            while !Task.isCancelled && !self.stopped && self.shouldAutoRecover() {
                 let delay = fastAttempts < self.fastRetryCount ? self.fastRetryInterval : self.slowRetryInterval
                 if fastAttempts < self.fastRetryCount {
                     fastAttempts += 1
                 }
                 do { try await self.sleep(delay) }
                 catch { return }
-                guard !Task.isCancelled, !self.stopped else { return }
+                guard !Task.isCancelled, !self.stopped, self.shouldAutoRecover() else { return }
                 if await self.performSync(requireFreshGeneration: true) { return }
             }
         }

@@ -367,8 +367,47 @@ static void testBgraToNv12OddDimensionsAndSubsampling() {
     for (uint8_t v : guard) CHECK(v == 0x5A);
 }
 
+static void testDxgiRotationPolicy() {
+    CHECK(normalizeDxgiRotationCode(kDxgiRotationRotate90, kDxgiRotationIdentity) == kDxgiRotationRotate90);
+    CHECK(normalizeDxgiRotationCode(kDxgiRotationUnspecified, kDxgiRotationRotate270) == kDxgiRotationRotate270);
+    CHECK(normalizeDxgiRotationCode(kDxgiRotationUnspecified, kDxgiRotationUnspecified) == kDxgiRotationIdentity);
+    CHECK(normalizeDxgiRotationCode(99u, kDxgiRotationRotate180) == kDxgiRotationRotate180);
+
+    CHECK(dxgiRotationQuarterTurns(kDxgiRotationIdentity) == 0u);
+    CHECK(dxgiRotationQuarterTurns(kDxgiRotationRotate90) == 1u);
+    CHECK(dxgiRotationQuarterTurns(kDxgiRotationRotate180) == 2u);
+    CHECK(dxgiRotationQuarterTurns(kDxgiRotationRotate270) == 3u);
+    CHECK(dxgiRotationQuarterTurns(kDxgiRotationUnspecified) == 0u);
+
+    // Portrait 1440x2560 bounds expect 2560x1440 raw DXGI texture at 90/270 degrees (and vice versa)
+    const auto exp0 = dxgiOrientedDims(1440, 2560, kDxgiRotationIdentity);
+    CHECK(exp0.width == 1440 && exp0.height == 2560);
+    const auto exp90 = dxgiOrientedDims(1440, 2560, kDxgiRotationRotate90);
+    CHECK(exp90.width == 2560 && exp90.height == 1440);
+    const auto exp180 = dxgiOrientedDims(1440, 2560, kDxgiRotationRotate180);
+    CHECK(exp180.width == 1440 && exp180.height == 2560);
+    const auto exp270 = dxgiOrientedDims(1440, 2560, kDxgiRotationRotate270);
+    CHECK(exp270.width == 2560 && exp270.height == 1440);
+
+    const auto ori90 = dxgiOrientedDims(2560, 1440, kDxgiRotationRotate90);
+    CHECK(ori90.width == 1440 && ori90.height == 2560);
+    const auto ori270 = dxgiOrientedDims(2560, 1440, kDxgiRotationRotate270);
+    CHECK(ori270.width == 1440 && ori270.height == 2560);
+}
+
 int main() {
     testWeRemoteVideoProfile();
+    const auto level32 = tr_capture_fit_resolve_h264("42e020");
+    CHECK(tr_capture_mode_needs_reconnect(1280, 720, 1920, 1080, 60, &level32, 0, 0));
+    CHECK(!tr_capture_mode_needs_reconnect(1280, 720, 1280, 720, 60, &level32, 0, 0));
+    CHECK(!tr_capture_mode_needs_reconnect(1920, 1080, 1280, 720, 60, &level32, 0, 0));
+    CHECK(!tr_capture_mode_needs_reconnect(1280, 720, 1920, 1080, 60, &level32, 1280, 720));
+    const auto level42 = tr_capture_fit_resolve_h264("42e02a");
+    CHECK(!tr_capture_mode_needs_reconnect(1280, 720, 1920, 1080, 60, &level42, 0, 0));
+    const auto level52 = tr_capture_fit_resolve_h264("42e034");
+    CHECK(!tr_capture_mode_needs_reconnect(3840, 1080, 5120, 1440, 60, &level52, 0, 0));
+    const auto hevc = tr_capture_fit_resolve_hevc("level-id=93", 0);
+    CHECK(tr_capture_mode_needs_reconnect(1280, 720, 1920, 1080, 30, &hevc, 0, 0));
     testApple5kH264();
     testApple5kAnd6kHevc();
     testUltrawideAndStandardResolutions();
@@ -383,6 +422,7 @@ int main() {
     testSoftwareBgraToNv12Scaled();
     testBgraToNv12Bt709Colors();
     testBgraToNv12OddDimensionsAndSubsampling();
+    testDxgiRotationPolicy();
     std::printf("test_capture_fit: %d checks passed\n", g_checks);
     return 0;
 }

@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static void handle(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *ctx) {
+static void handle(tailhttp_conn_t *conn, tailhttp_req_t *req, void *ctx) {
     tr_transfer_download(ctx, conn, req);
 }
 static void request(uint16_t port, const char *token, int status, const char *body) {
@@ -57,7 +57,8 @@ int main(void) {
     const uint8_t text[] = {0x12, 0, 5, 0, 0, 0, 'h','e','l','l','o'};
     assert(len == sizeof(text) && !memcmp(frame, text, len)); free(frame);
     frame = encode_frame(t, "text/plain", "", &len);
-    assert(len == 1 && frame[0] == 0x15); free(frame);
+    const uint8_t empty[] = {0x12, 0, 0, 0, 0, 0};
+    assert(len == sizeof(empty) && !memcmp(frame, empty, len)); free(frame);
     char path[1024], uri[1200];
     snprintf(path, sizeof(path), "%s/file.txt", dir);
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);

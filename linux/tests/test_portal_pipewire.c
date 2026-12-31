@@ -364,6 +364,11 @@ int main(int argc, char **argv) {
         test_portal_gnome();
         return 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--clipboard") == 0) {
+        extern void test_portal_clipboard(void);
+        test_portal_clipboard();
+        return 0;
+    }
 #else
     (void)argc;
     (void)argv;
