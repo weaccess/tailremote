@@ -5,16 +5,27 @@
 
 namespace tv::weremote {
 struct VideoProfile {
-    // Backward compatible with the original 1080p pilot.
-    int bitrate = 4000000;
-    int width = 1920;
-    int height = 1080;
+    // Keep the negotiated bounds even when starting in native or low-bandwidth
+    // mode. Live commands may only select a preset, never set arbitrary limits.
+    PixelSize automatic{1920, 1080};
     int hevcLevel = 0;
+    std::string mode = "eco";
+
+    bool select(std::string_view value) {
+        if (value != "auto" && value != "native" && value != "eco") return false;
+        mode = value;
+        return true;
+    }
+    int bitrate() const { return mode == "eco" ? 4000000 : 50000000; }
+    PixelSize bounds() const {
+        if (mode == "native") return {0, 0};
+        if (mode == "auto") return automatic;
+        return {1920, 1080};
+    }
 };
 
 // Remove the optional session attribute before giving the offer to TailRTC.
-// Auto follows TailRemote desktop's physical display bounds. Native leaves
-// sizing to the capture source and the negotiated decoder limits.
+// Older viewers omit the attribute for the original 1080p pilot.
 inline VideoProfile takeVideoProfile(std::string& offer) {
     constexpr std::string_view tag = "a=x-weremote-video:";
     auto start = offer.find("\r\na=x-weremote-video:");
@@ -27,9 +38,10 @@ inline VideoProfile takeVideoProfile(std::string& offer) {
     std::string mode, extra;
     int width, height, level;
     if (!(fields >> mode >> width >> height >> level) || fields >> extra) return {};
-    if (mode == "native") width = height = 0;
-    else if (mode != "auto" || width < 320 || width > 16384 || height < 320 || height > 16384)
-        return {};
-    return {50000000, width, height, isValidHevcLevel(level) ? level : 0};
+    VideoProfile profile;
+    if (width < 320 || width > 16384 || height < 320 || height > 16384 || !profile.select(mode)) return {};
+    profile.automatic = {width, height};
+    profile.hevcLevel = isValidHevcLevel(level) ? level : 0;
+    return profile;
 }
 } // namespace tv::weremote

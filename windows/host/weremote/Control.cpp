@@ -65,7 +65,7 @@ struct ViewerCommands {
 
     }
 
-    void run(Session& session, const std::vector<Display>& screens, Permissions allow,
+    void run(Session& session, const std::vector<Display>& screens, Permissions allow, VideoProfile profile,
              const std::atomic_bool& stop, std::stop_token token) {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::unique_ptr<Transfer> clipboard;
@@ -85,6 +85,7 @@ struct ViewerCommands {
                         + (screen.id == current ? "*" : "");
             }
             session.sendMessage(list);
+            session.sendMessage("wr:quality:" + profile.mode);
             videoMode();
             if (allowClipboard) session.sendMessage("wr:shortcuts");
         };
@@ -101,6 +102,15 @@ struct ViewerCommands {
             if (msg.empty()) { Sleep(20); continue; }
             if (msg == "wr:list") {
                 info();
+            } else if (msg.starts_with("wr:quality:")) {
+                auto next = profile;
+                if (!next.select(std::string_view(msg).substr(sizeof("wr:quality:") - 1)) ||
+                    (next.mode != profile.mode && !session.updateStream({}, next.bitrate(), {}, nullptr, next.bounds()))) {
+                    session.sendMessage("wr:error:quality");
+                } else {
+                    profile = next;
+                    session.sendMessage("wr:quality:" + profile.mode);
+                }
             } else if (tailVisionEnabled() && (msg == "wr:tailvision:normal" || msg == "wr:tailvision:saver")) {
                 if (session.updateStream({}, {}, {}, nullptr, {}, msg == "wr:tailvision:saver")) {
                     videoMode();
@@ -144,12 +154,12 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
     Rtc rtc(Rtc::Binding::Loopback);
     const auto profile = takeVideoProfile(offer);
     ViewerCommands tools(permissions.clipboard);
-    Session session(rtc, *primary, 30, profile.bitrate, true);
+    Session session(rtc, *primary, 30, profile.bitrate(), true);
     if (permissions.lockSession) session.limitToLockScreen(permissions.lockSession);
     session.restrictToInteractiveInput([&](std::string_view msg) { tools.enqueue(msg); });
     if (!session.valid() || !session.answer(offer, {"127.0.0.1"}, false, answer, err, "auto",
             offer.find("H265/") != offer.npos ? "H265" : "H264", false,
-            profile.hevcLevel, profile.width, profile.height) || stop) return;
+            profile.hevcLevel, profile.bounds().width, profile.bounds().height) || stop) return;
     int port = localPort(answer);
     if (!port) return;
     struct Socket {
@@ -170,7 +180,7 @@ void exchange(HINTERNET ws, std::atomic_bool& stop, Permissions permissions) {
         WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
                              answer.data(), static_cast<DWORD>(answer.size()))) return;
     std::jthread commands([&](std::stop_token token) {
-        tools.run(session, screens, permissions, stop, token);
+        tools.run(session, screens, permissions, profile, stop, token);
     });
     std::thread outgoing([&] {
         char packet[2048];

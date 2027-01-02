@@ -256,18 +256,29 @@ static void testWeRemoteVideoProfile() {
         return parsed;
     };
     auto fit = [](const weremote::VideoProfile& p) {
-        return fittedPixelSize(3840, 2160, 30, resolveHevcLimits("level-id=120", p.hevcLevel), p.width, p.height);
+        return fittedPixelSize(3840, 2160, 30, resolveHevcLimits("level-id=120", p.hevcLevel), p.bounds().width, p.bounds().height);
     };
     auto automatic = profile("auto 2560 1440 150");
-    CHECK(automatic.bitrate == 50000000);
+    CHECK(automatic.bitrate() == 50000000);
     CHECK((fit(automatic) == PixelSize{2560, 1440}));
     CHECK((fit(profile("native 1920 1080 150")) == PixelSize{3840, 2160}));
     CHECK(profile("auto 3840 2160 999").hevcLevel == 0);
     CHECK(withinBudget(fit(profile("auto 3840 2160 999")), 30, resolveHevcLimits("level-id=120")));
-    CHECK(profile("auto 99999 2160 150").bitrate == 4000000);
-    CHECK(profile("eco 1920 1080 150").bitrate == 4000000);
+    CHECK(profile("auto 99999 2160 150").bitrate() == 4000000);
+    CHECK(profile("eco 1920 1080 150").bitrate() == 4000000);
+    for (auto initial : {"native", "eco", "auto"}) {
+        auto live = profile(std::string(initial) + " 2560 1440 150");
+        CHECK(live.mode == initial);
+        CHECK(live.select("native") && (fit(live) == PixelSize{3840, 2160}));
+        CHECK(!live.select("native:extra") && !live.select("auto 1 1") && !live.select(""));
+        CHECK(live.mode == "native" && live.bitrate() == 50000000);
+        CHECK(live.select("eco") && (fit(live) == PixelSize{1920, 1080}));
+        CHECK(live.bitrate() == 4000000);
+        CHECK(live.select("auto") && (fit(live) == PixelSize{2560, 1440}));
+        CHECK(live.hevcLevel == 150 && live.bitrate() == 50000000);
+    }
     auto legacy = original;
-    CHECK(weremote::takeVideoProfile(legacy).width == 1920 && legacy == original);
+    CHECK(weremote::takeVideoProfile(legacy).bounds().width == 1920 && legacy == original);
 }
 
 static void fillBgraSolid(std::vector<uint8_t>& buf, int stride, int w, int h,

@@ -1,4 +1,5 @@
 #include "rtc/Session.h"
+#include "weremote/VideoProfile.h"
 #include <winsock2.h>
 #include <atomic>
 #include <cstdio>
@@ -225,6 +226,23 @@ int main() {
             const int cap = tv::SessionBitrateTestAccess::maxLimit(viewer);
             CHECK(cap >= 300000 && cap <= 3000000);
             CHECK(viewer.stats->motionLimit.load() > 0);
+            tv::weremote::VideoProfile profile;
+            profile.automatic = {2560, 1440};
+            auto apply = [&](const char* mode, uint64_t expected) {
+                CHECK(profile.select(mode));
+                CHECK(viewer.updateStream({}, profile.bitrate(), {}, nullptr, profile.bounds()));
+                CHECK(viewer.stats->maxSize.load() == expected);
+            };
+            apply("native", 0);
+            CHECK(viewer.stats->motionLimit.load() > 0);
+            CHECK(tv::SessionBitrateTestAccess::maxLimit(viewer) <= 3000000);
+            CHECK(viewer.updateStream({}, {}, {}, nullptr, {}, false));
+            apply("eco", (uint64_t(1920) << 32) | 1080);
+            CHECK(tv::SessionBitrateTestAccess::maxLimit(viewer) == 4000000);
+            apply("auto", (uint64_t(2560) << 32) | 1440);
+            CHECK(tv::SessionBitrateTestAccess::maxLimit(viewer) == 50000000);
+            apply("native", 0);
+            CHECK(viewer.updateStream({}, {}, {}, nullptr, {}, true));
             CHECK(viewer.updateStream({}, {}, {}, nullptr, {}, false));
             CHECK(tv::SessionBitrateTestAccess::maxLimit(viewer) == 50000000);
             CHECK(viewer.stats->motionLimit.load() == 0);
