@@ -19,7 +19,7 @@ VideoPipeline::VideoPipeline(Display display,
                              CaptureFitPolicy fitPolicy,
                              int initialBitrate,
                              PacketCallback onPacket,
-                             std::function<void(RECT)> onBoundsChanged,
+                             std::function<void(RECT, bool)> onBoundsChanged,
                              std::function<void()> onFatalStop,
                              std::function<void(bool)> onCursorEmbedded,
                              std::function<void(const char*)> onCursorShape,
@@ -57,7 +57,7 @@ VideoPipeline::VideoPipeline(Display display,
                         d.bounds.left != currentDisplay.bounds.left || d.bounds.top != currentDisplay.bounds.top ||
                         d.bounds.right != currentDisplay.bounds.right || d.bounds.bottom != currentDisplay.bounds.bottom;
                     currentDisplay = d;
-                    if (boundsChanged && onBoundsChanged) onBoundsChanged(d.bounds);
+                    if (boundsChanged && onBoundsChanged) onBoundsChanged(d.bounds, false);
                     return true;
                 }
             }
@@ -117,6 +117,7 @@ VideoPipeline::VideoPipeline(Display display,
                     std::lock_guard lk(switchMutex_);
                     hasPending = pendingDisplay_.has_value();
                 }
+                if (!hasPending && onBoundsChanged) onBoundsChanged(currentDisplay.bounds, false);
                 if (!hasPending) refreshDisplay();
             }
 
@@ -223,20 +224,26 @@ VideoPipeline::VideoPipeline(Display display,
                     encoderPackets.store(0, std::memory_order_release);
                     encoderWatchdog.reset(isHardwareEncoderImplementation(implementation));
                     attachEncoderCallback(*encoder, encoderPackets);
+                    bool cancelled = false;
+                    bool displayChanged = false;
                     {
                         std::lock_guard lk(switchMutex_);
                         if (cancelledSeq_ >= pendingSeq) {
-                            encoder.reset();
-                            encoderPackets.store(0, std::memory_order_release);
-                            encoderWatchdog.reset(false);
-                            desktop.reset();
-                            continue;
+                            cancelled = true;
+                        } else {
+                            applyingSeq_ = pendingSeq;
+                            displayChanged = (currentDisplay.id != pendingSwitch->id);
+                            currentDisplay = std::move(*pendingSwitch);
+                            consecutiveErrors = 0;
+                            stats->forceKeyFrame.store(true, std::memory_order_release);
                         }
-                        currentDisplay = std::move(*pendingSwitch);
-                        consecutiveErrors = 0;
-                        stats->forceKeyFrame.store(true, std::memory_order_release);
-                        completedSeq_ = pendingSeq;
-                        switchOk_ = true;
+                    }
+                    if (cancelled) {
+                        encoder.reset();
+                        encoderPackets.store(0, std::memory_order_release);
+                        encoderWatchdog.reset(false);
+                        desktop.reset();
+                        continue;
                     }
                     if (onSize) onSize({desktop->width(), desktop->height()});
                     {
@@ -248,8 +255,14 @@ VideoPipeline::VideoPipeline(Display display,
                         stats->targetBitrate = appliedBitrate;
                         stats->error.clear();
                     }
-                    if (onBoundsChanged) onBoundsChanged(currentDisplay.bounds);
+                    if (onBoundsChanged) onBoundsChanged(currentDisplay.bounds, displayChanged);
                     resetSoftwareBridgeRecovery(bridgeRecovery);
+                    {
+                        std::lock_guard lk(switchMutex_);
+                        applyingSeq_ = 0;
+                        completedSeq_ = pendingSeq;
+                        switchOk_ = true;
+                    }
                     switchCv_.notify_all();
                 } else {
                     const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
@@ -589,13 +602,15 @@ VideoPipeline::VideoPipeline(Display display,
     });
 }
 
+void VideoPipeline::requestStop() {
+    worker_.request_stop();
+    std::lock_guard lk(switchMutex_);
+    switchCv_.notify_all();
+}
+
 VideoPipeline::~VideoPipeline() {
     if (worker_.joinable()) {
-        worker_.request_stop();
-        {
-            std::lock_guard lk(switchMutex_);
-        }
-        switchCv_.notify_all();
+        requestStop();
         worker_.join();
     }
 }
@@ -614,9 +629,15 @@ bool VideoPipeline::switchDisplay(Display nextDisplay) {
         return workerExited_ || completedSeq_ >= mySeq;
     });
     if (!done) {
-        cancelledSeq_ = std::max(cancelledSeq_, mySeq);
-        if (switchSeq_ == mySeq) pendingDisplay_.reset();
-        return false;
+        if (applyingSeq_ == mySeq) {
+            switchCv_.wait(lk, [&] {
+                return workerExited_ || completedSeq_ >= mySeq;
+            });
+        } else {
+            cancelledSeq_ = std::max(cancelledSeq_, mySeq);
+            if (switchSeq_ == mySeq) pendingDisplay_.reset();
+            return false;
+        }
     }
     if (workerExited_) return false;
     return completedSeq_ == mySeq && switchOk_;

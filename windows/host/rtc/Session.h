@@ -65,6 +65,7 @@ public:
     }
     void limitToLockScreen(DWORD session) { lockSession_ = session; }
     bool setViewerAudio(bool enabled);
+    tr_wire_touch_cap_t touchCapability() { return input_.touchCapability(); }
     bool valid() const { return transport_ != nullptr; }
 
     bool updateStream(std::optional<int> fps, std::optional<int> maxBitrate,
@@ -86,6 +87,8 @@ public:
     SessionDiag diagnostics() const;
     bool expired() const;
     void displayChanged();
+    void close(bool stopTransport = true);
+    void closeTransport();
     void sendMessage(const std::string& text);
     void sendBinary(const uint8_t* data, size_t len);
     void sendBinary(const std::vector<uint8_t>& data);
@@ -98,8 +101,11 @@ private:
     static void onTargetBitrateCb(void* ud, uint32_t bps);
     static void onDataChannelOpenCb(void* ud, const char* label);
     static void onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len);
+    static void onDataChannelDrainCb(void* ud);
 
-    void closeSession();
+    bool acceptsBinaryInput(uint8_t op) const;
+    void queueTouchCap(tr_wire_touch_cap_t cap);
+    void flushTouchCap();
     void configureStream(int fps, int maxBitrate, bool dataSaver, std::optional<PixelSize> pixels = std::nullopt);
     void updateLimitLocked(PixelSize pixels);
     void startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy, bool hdr = false);
@@ -128,6 +134,7 @@ private:
     std::atomic_bool connected_{false};
     std::atomic_bool closed_{false};
     std::atomic_bool dcOpen_{false};
+    std::atomic_bool touchCapPending_{false};
     std::atomic<uint64_t> connectedAtMs_{0};
     std::atomic<uint64_t> lastKeyframeReqMs_{0};
     std::atomic<uint64_t> lastSasReqMs_{0};
@@ -138,6 +145,8 @@ private:
     bool hasTransportTarget_ = false;
     mutable std::mutex negotiation_;
     std::mutex videoMutex_;
+    std::mutex touchCapMutex_;
+    std::optional<tr_wire_touch_cap_t> pendingTouchCap_;
     mutable std::mutex displayIdMutex_;
     mutable std::mutex livenessMutex_;
     mutable ActiveStreamLivenessState liveness_;

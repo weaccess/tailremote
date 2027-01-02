@@ -7,6 +7,7 @@ export { inputSender } from './input-sender.js';
 export { canSwapCtrlCmd };
 
 const buttonBits = [1, 4, 2, 8, 16];
+const capsLockTap = 0x20; // TR_WIRE_KEY_MOD_CAPS_LOCK_TAP on macOS keyup
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
 export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
@@ -196,6 +197,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   const physicalToWire = new Map();
   const metaChordKeys = new Set();
   let flushedBackquote = false;
+  let capsLockActive = null;
+  let capsLockTapDeadline = 0;
   const pendingModReleases = new Map();
   const { latched } = state;
   const swapEnabled = () => Boolean(getSwapCtrlCmd?.() && canSwapCtrlCmd(getHost?.()?.platform, touchViewer));
@@ -226,7 +229,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     const caps = flags & 16;
     if (action === 'up') {
       if (!wireHeld.delete(code) && code !== 'Backquote') return false;
-      const outMods = wireModMask() | caps;
+      const outMods = wireModMask() | caps | (flags & capsLockTap);
       const ok = transmit({ type: 'key', action: 'up', code, modifiers: outMods, repeat: false });
       if (ok === false) {
         wireHeld.clear();
@@ -254,6 +257,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   }
   function modifiers(event) {
     let flags = rawEventModifiers(event);
+    if (event?.getModifierState) capsLockActive = Boolean(flags & 16);
     if (swapEnabled()) flags = swapModBits(flags);
     for (const code of latched) flags |= modifierBits[code];
     return flags;
@@ -487,9 +491,18 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         key('up', prevWire, eventModifiers(event), false);
       }
     });
-    if (!code) return;
     const rawMods = rawEventModifiers(event);
-    const mods = swapEnabled() ? swapModBits(rawMods) : rawMods;
+    const wasLocked = capsLockActive;
+    capsLockActive = Boolean(rawMods & 16);
+    if (!code) return;
+    let mods = swapEnabled() ? swapModBits(rawMods) : rawMods;
+    const deadline = capsLockTapDeadline;
+    capsLockTapDeadline = 0;
+    if (code === 'CapsLock' && !event.repeat && getHost?.()?.platform === 'macos') {
+      const canTap = wasLocked === false || (wasLocked === null && rawMods === 16);
+      if (down && canTap && !(rawMods & 15)) capsLockTapDeadline = event.timeStamp + 500;
+      else if (!down && !rawMods && event.timeStamp < deadline) mods |= capsLockTap;
+    }
     if (down && getHost?.()?.platform === 'windows' &&
         (mods & 2) && (mods & 4) && !(mods & 8) &&
         (code === 'End' || code === 'Delete')) {
@@ -647,6 +660,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   flushPendingTapRef = flushPendingTap;
 
   function releaseAll(emitWire = true) {
+    capsLockActive = null;
+    capsLockTapDeadline = 0;
     cancelPending?.();
     rawTransmit.cancelPending?.();
     cancelSoftKeyboard();
@@ -689,6 +704,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   setReliableChannelCloseHandler(() => releaseAll(false));
   // Release device state on deactivation.
   window.addEventListener('blur', () => releaseAll());
+  window.addEventListener('focus', () => { capsLockActive = null; });
   stage.addEventListener('blur', (event) => {
     const target = event?.relatedTarget || document.activeElement;
     if (capturingPaste || (isAndroidTouch && (target === softKeyboard || target === stage || stage.contains?.(target)))) return;

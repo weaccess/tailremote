@@ -42,13 +42,14 @@ public:
                   CaptureFitPolicy fitPolicy,
                   int initialBitrate,
                   PacketCallback onPacket,
-                  std::function<void(RECT)> onBoundsChanged = {},
+                  std::function<void(RECT, bool)> onBoundsChanged = {},
                   std::function<void()> onFatalStop = {},
                   std::function<void(bool)> onCursorEmbedded = {},
                   std::function<void(const char*)> onCursorShape = {},
                   bool hdr = false,
                   std::function<void(PixelSize)> onSize = {});
     ~VideoPipeline();
+    void requestStop();
 
     void setTargetBitrate(int bps);
     int targetBitrate() const { return targetBitrate_.load(std::memory_order_relaxed); }
@@ -60,6 +61,7 @@ private:
     std::condition_variable switchCv_;
     std::optional<Display> pendingDisplay_;
     uint64_t switchSeq_ = 0;
+    uint64_t applyingSeq_ = 0;
     uint64_t completedSeq_ = 0;
     uint64_t cancelledSeq_ = 0;
     bool switchOk_ = false;

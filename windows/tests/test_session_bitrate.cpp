@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -38,6 +39,9 @@ struct SessionBitrateTestAccess {
     static int maxLimit(Session& s) {
         std::lock_guard lock(s.videoMutex_);
         return s.maxBitrateLimit_;
+    }
+    static bool acceptsInput(const Session& s, uint8_t op) {
+        return s.acceptsBinaryInput(op);
     }
     static void onDataChannelMessage(Session& s, const uint8_t* data, size_t len) {
         Session::onDataChannelMessageCb(&s, data, len);
@@ -75,7 +79,12 @@ int main() {
         tv::Session s(rtc, makeTestDisplay(), 30, 4000000, false,
             [](void* ctx, UINT count, const INPUT*) { *static_cast<unsigned*>(ctx) += count; }, &events);
         CHECK(s.valid());
+        CHECK(tv::SessionBitrateTestAccess::acceptsInput(s, TR_WIRE_OP_TOUCH));
         s.restrictToInteractiveInput([&](std::string_view msg) { commands.emplace_back(msg); });
+        for (int op = 0; op <= 255; ++op) {
+            CHECK(tv::SessionBitrateTestAccess::acceptsInput(s, static_cast<uint8_t>(op)) ==
+                  (op >= TR_WIRE_OP_MOUSE_MOVE && op <= TR_WIRE_OP_KEY_UP));
+        }
         auto send = [&](std::string_view msg) {
             tv::SessionBitrateTestAccess::onDataChannelMessage(
                 s, reinterpret_cast<const uint8_t*>(msg.data()), msg.size());
@@ -83,9 +92,10 @@ int main() {
         send("wr:list");
         send("wr:display:1");
         send("wr:read");
+        send("wr:quality:native");
         send("unrelated");
-        CHECK(commands.size() == 3 && commands[0] == "wr:list" &&
-              commands[1] == "wr:display:1" && commands[2] == "wr:read");
+        CHECK(commands.size() == 4 && commands[0] == "wr:list" &&
+              commands[1] == "wr:display:1" && commands[2] == "wr:read" && commands[3] == "wr:quality:native");
         const uint8_t text[] = {7, 1, 0, 'A'};
         tv::SessionBitrateTestAccess::onDataChannelMessage(s, text, sizeof(text));
         CHECK(events == 0);
@@ -97,7 +107,7 @@ int main() {
         CHECK(s.stats->forceKeyFrame.load());
         tv::SessionBitrateTestAccess::onDisconnected(s);
         send("wr:list");
-        CHECK(commands.size() == 3);
+        CHECK(commands.size() == 4);
     }
 
     // 1. Concurrent BWE callbacks and stream reconfigurations stay consistent.
@@ -263,6 +273,24 @@ int main() {
         const size_t ip6b = sdp2.find("fd7a:115c:a1e0::10 ", pos4b);
         CHECK(sdp2.find("c=IN IP4 100.64.0.10") != std::string::npos);
         CHECK(ip4b != std::string::npos && ip6b != std::string::npos && ip4b < ip6b);
+    }
+
+    // 4. Stop and destruction release the capture callback on rapid restarts.
+    for (int i = 0; i < 16; ++i) {
+        auto lifetime = std::make_shared<int>();
+        {
+            tv::Loopback loopback;
+            loopback.start([lifetime](const uint8_t*, size_t, uint32_t) {});
+            CHECK(loopback.running());
+            loopback.start({});
+            CHECK(lifetime.use_count() > 1);
+            loopback.stop();
+            CHECK(!loopback.running());
+            CHECK(lifetime.use_count() == 1);
+            loopback.start([lifetime](const uint8_t*, size_t, uint32_t) {});
+            CHECK(loopback.running());
+        }
+        CHECK(lifetime.use_count() == 1);
     }
 
     WSACleanup();
